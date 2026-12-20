@@ -2,11 +2,13 @@ import importlib
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import nbformat
 import numpy as np
 import pytest
+import torch
 import yaml
 from nbclient import NotebookClient
 from PIL import Image
@@ -28,6 +30,8 @@ from src.dataset import (
 from src.download import prepare_dataset
 from src.evaluate import choose_sensitivity_threshold, evaluate_final_test
 from src.gradcam import box_area_share, pointing_game_hit
+from src.duplicates import find_duplicates
+from src.model import AverageModel
 from src.shortcuts import cover_boxes, keep_frame, move_boxes
 from src.train import save_predictions, train_all
 
@@ -157,12 +161,31 @@ def test_augmentation_keeps_the_input_shape(config: dict) -> None:
         assert dataset[0][0].shape == (3, 64, 64)
 
 
+def test_average_model() -> None:
+    members = [torch.nn.Linear(4, 2), torch.nn.Linear(4, 2)]
+    inputs = torch.rand(3, 4)
+    expected = sum(member(inputs).softmax(dim=1) for member in members) / 2
+    assert torch.allclose(AverageModel(members)(inputs).softmax(dim=1), expected)
+
+
+def test_duplicates_are_found_under_another_name(config: dict, tmp_path: Path) -> None:
+    train, test, _, _ = make_public_records(prepare_dataset(config), config)
+    copy = tmp_path / "renamed.png"
+    copy.write_bytes(Path(train[3].image_path).read_bytes())
+    table = find_duplicates(train, [*test, replace(train[3], image_path=str(copy))])
+    assert table["identical"].sum() == 1
+    assert table.iloc[0]["closest_seen_image"] == train[3].image_path
+
+
 def test_notebooks_in_order(config: dict) -> None:
     output = run_notebook("01_data_download_and_check.ipynb")
     assert "COUNT CHECK" in output
 
     run_notebook("02_classification.ipynb")
-    assert len(read_metrics(config, "training_summary.json")["runs"]) == 2
+    summary = read_metrics(config, "training_summary.json")
+    assert (len(summary["runs"]), len(summary["candidates"])) == (3, 7)
+    for run, candidate in zip(summary["runs"], summary["candidates"]):
+        assert candidate["tuning_auc"] == pytest.approx(run["tuning_auc"])
     assert "1 epochs already done" in run_notebook("02_classification.ipynb")
 
     run_notebook("03_evaluation.ipynb")

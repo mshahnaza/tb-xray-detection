@@ -7,7 +7,7 @@ from scipy.stats import binomtest
 from sklearn.metrics import roc_curve
 
 from src.dataset import source_and_label, split_external
-from src.evaluate import classification_metrics, tuning_threshold
+from src.evaluate import classification_metrics, selected_model_hash, tuning_threshold
 from src.train import (
     choose_device,
     load_predictions,
@@ -79,7 +79,10 @@ def _save_roc_plot(
 
 def evaluate_external(dataset_root: Path, config: dict[str, Any]) -> dict[str, Any]:
     metrics_dir = Path(config["paths"]["metrics_dir"])
-    predictions_path = metrics_dir / "external_predictions.csv"
+    # The hash keeps predictions of an earlier choice from being used for this model.
+    predictions_path = (
+        metrics_dir / f"external_predictions_{selected_model_hash(config)[:8]}.csv"
+    )
     threshold = tuning_threshold(config)
     records = split_external(dataset_root, config)[2]
     if predictions_path.is_file():

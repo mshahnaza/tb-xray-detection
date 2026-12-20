@@ -2,7 +2,7 @@ import csv
 import json
 import os
 import random
-import shutil
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +20,7 @@ from src.dataset import (
     source_and_label,
     split_external,
 )
-from src.model import build_model
+from src.model import AverageModel, build_model
 
 
 def set_seed(seed: int) -> None:
@@ -118,18 +118,24 @@ def load_predictions(path: Path) -> tuple[list[str], list[int], list[float]]:
 
 def load_selected_model(
     config: dict[str, Any], device: torch.device
-) -> tuple[torch.nn.Module, torch.nn.Module]:
+) -> tuple[torch.nn.Module, list[torch.nn.Module]]:
     checkpoint = torch.load(
         Path(config["paths"]["checkpoints_dir"]) / "best_model.pt",
         map_location=device,
         weights_only=True,
     )
-    model, target_layer = build_model(checkpoint["model_name"], pretrained=False)
-    model.load_state_dict(checkpoint["model_state"])
-    return model.to(device).eval(), target_layer
+    members, target_layers = [], []
+    for saved in checkpoint["members"]:
+        member, target_layer = build_model(saved["model_name"], pretrained=False)
+        member.load_state_dict(saved["model_state"])
+        members.append(member)
+        target_layers.append(target_layer)
+    return AverageModel(members).to(device).eval(), target_layers
 
 
-def auc_by_source(records: list[ImageRecord], scores: list[float]) -> dict[str, float]:
+def auc_by_source(
+    records: list[ImageRecord], scores: list[float] | np.ndarray
+) -> dict[str, float]:
     sources = np.array([source_and_label(record.image_path)[0] for record in records])
     labels = np.array([record.label for record in records])
     values = np.asarray(scores)
@@ -278,6 +284,26 @@ def _run_experiment(
     }
 
 
+def _compare_combinations(
+    runs: list[dict[str, Any]], tuning_records: list[ImageRecord]
+) -> list[dict[str, Any]]:
+    scores = [load_predictions(Path(run["tuning_predictions_path"]))[2] for run in runs]
+    results = []
+    for size in range(1, len(runs) + 1):
+        for chosen in combinations(range(len(runs)), size):
+            average = np.mean([scores[index] for index in chosen], axis=0)
+            source_auc = auc_by_source(tuning_records, average)
+            results.append(
+                {
+                    "models": " + ".join(runs[index]["model_name"] for index in chosen),
+                    "tuning_auc": float(np.mean(list(source_auc.values()))),
+                    "auc_by_source": source_auc,
+                    "run_indices": list(chosen),
+                }
+            )
+    return results
+
+
 def prepare_splits(
     dataset_root: str | Path, config: dict[str, Any]
 ) -> tuple[
@@ -331,15 +357,25 @@ def train_all(dataset_root: str | Path, config: dict[str, Any]) -> dict[str, Any
         for model_name in config["models"]["names"]
         for balance_method in config["training"]["balance_methods"]
     ]
-    selected = max(runs, key=lambda run: run["tuning_auc"])
-    shutil.copyfile(
-        selected["checkpoint_path"],
+    candidates = _compare_combinations(runs, tuning_records)
+    selected = max(candidates, key=lambda candidate: candidate["tuning_auc"])
+    selected_runs = [runs[index] for index in selected["run_indices"]]
+    members = []
+    for run in selected_runs:
+        state = torch.load(run["checkpoint_path"], map_location="cpu", weights_only=True)
+        members.append({key: state[key] for key in ("model_name", "model_state")})
+    save_checkpoint(
+        {"members": members},
         Path(config["paths"]["checkpoints_dir"]) / "best_model.pt",
     )
-    shutil.copyfile(
-        selected["tuning_predictions_path"],
+    save_predictions(
+        tuning_records,
+        np.mean(
+            [load_predictions(Path(run["tuning_predictions_path"]))[2] for run in selected_runs],
+            axis=0,
+        ).tolist(),
         metrics_dir / "selected_tuning_predictions.csv",
     )
-    summary = {"runs": runs, "selected": selected}
+    summary = {"runs": runs, "candidates": candidates, "selected": selected}
     save_json(summary, metrics_dir / "training_summary.json")
     return summary

@@ -20,7 +20,7 @@ DISCLAIMER = (
 
 config = load_config()
 device = choose_device()
-model, target_layer = load_selected_model(config, device)
+model, target_layers = load_selected_model(config, device)
 transform = image_transform(config)
 threshold = tuning_threshold(config)
 
@@ -37,7 +37,7 @@ def analyze_xray(
 ) -> tuple[str, np.ndarray | None, Image.Image | None]:
     if image is None:
         return "Upload a chest X-ray first.", None, None
-    with GradCAM(model=model, target_layers=[target_layer]) as cam:
+    with GradCAM(model=model, target_layers=target_layers) as cam:
         probability, heatmap = explain_image(cam, image, transform, device)
     side = "above" if probability >= threshold else "below"
     text = (

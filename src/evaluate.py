@@ -46,6 +46,11 @@ def tuning_threshold(config: dict[str, Any]) -> float:
     )
 
 
+def selected_model_hash(config: dict[str, Any]) -> str:
+    path = Path(config["paths"]["checkpoints_dir"]) / "best_model.pt"
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def bootstrap_auc_interval(
     labels: list[int],
     scores: list[float],
@@ -203,10 +208,9 @@ def evaluate_final_test(
     figures_dir = Path(config["paths"]["figures_dir"])
     lock_path = metrics_dir / "final_test_lock.json"
     predictions_path = metrics_dir / "final_test_predictions.csv"
-    checkpoint_path = Path(config["paths"]["checkpoints_dir"]) / "best_model.pt"
     threshold = tuning_threshold(config)
     lock = {
-        "model_sha256": hashlib.sha256(checkpoint_path.read_bytes()).hexdigest(),
+        "model_sha256": selected_model_hash(config),
         "threshold": threshold,
     }
     if lock_path.is_file():

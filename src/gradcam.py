@@ -107,11 +107,11 @@ def run_gradcam(
 ) -> dict[str, Any]:
     output_dir = Path(config["paths"]["gradcam_dir"])
     device = choose_device()
-    model, target_layer = load_selected_model(config, device)
+    model, target_layers = load_selected_model(config, device)
     transform = image_transform(config)
     threshold = tuning_threshold(config)
     rows = []
-    with GradCAM(model=model, target_layers=[target_layer]) as cam:
+    with GradCAM(model=model, target_layers=target_layers) as cam:
         for record in test_records:
             name = Path(record.image_path).name
             if record.label == 0 or name.lower() not in annotations:
