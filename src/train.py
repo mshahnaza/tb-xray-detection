@@ -15,9 +15,7 @@ from src.dataset import (
     ImageRecord,
     TBXrayDataset,
     create_train_tuning_split,
-    discover_split_files,
     make_public_records,
-    read_split_list,
     records_to_dicts,
 )
 from src.model import build_model
@@ -27,107 +25,117 @@ def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    if torch.cuda.is_available():
-        torch.cuda.manual_seed_all(seed)
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
 
-def choose_device(setting: str) -> torch.device:
-    if setting == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    device = torch.device(setting)
-    if device.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA was requested but is not available.")
-    return device
+def choose_device() -> torch.device:
+    return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-def _atomic_torch_save(payload: dict[str, Any], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
+def save_checkpoint(payload: dict[str, Any], path: Path) -> None:
+    temporary = path.with_suffix(".tmp")
     torch.save(payload, temporary)
     os.replace(temporary, path)
 
 
-def _atomic_json_save(payload: dict[str, Any], path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
+def save_json(payload: dict[str, Any], path: Path) -> None:
+    temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     os.replace(temporary, path)
 
 
-def _class_weights(records: list[ImageRecord], device: torch.device) -> torch.Tensor:
-    counts = np.bincount([record.label for record in records], minlength=2)
-    if np.any(counts == 0):
-        raise ValueError("Both classes must be present in the training split.")
-    weights = len(records) / (2.0 * counts)
-    return torch.tensor(weights, dtype=torch.float32, device=device)
+def _class_counts(records: list[ImageRecord]) -> np.ndarray:
+    return np.bincount([record.label for record in records], minlength=2)
 
 
-def _make_loader(
+def make_loader(
     records: list[ImageRecord],
     config: dict[str, Any],
-    augment: bool,
-    shuffle: bool,
+    training: bool = False,
     balance_method: str | None = None,
 ) -> DataLoader:
-    model_config = config["models"]
-    training = config["training"]
     dataset = TBXrayDataset(
         records,
-        image_size=model_config["image_size"],
-        mean=model_config["imagenet_mean"],
-        std=model_config["imagenet_std"],
-        augment=augment,
+        image_size=config["models"]["image_size"],
+        mean=config["models"]["imagenet_mean"],
+        std=config["models"]["imagenet_std"],
+        augment=training,
     )
     sampler = None
     if balance_method == "weighted_sampler":
-        counts = np.bincount([record.label for record in records], minlength=2)
-        if np.any(counts == 0):
-            raise ValueError("Both classes must be present in the training split.")
-        sample_weights = [1.0 / counts[record.label] for record in records]
+        class_weights = 1.0 / _class_counts(records)
         sampler = WeightedRandomSampler(
-            torch.as_tensor(sample_weights, dtype=torch.double),
+            [float(class_weights[record.label]) for record in records],
             num_samples=len(records),
             replacement=True,
         )
     return DataLoader(
         dataset,
-        batch_size=training["batch_size"],
-        shuffle=shuffle if sampler is None else False,
+        batch_size=config["training"]["batch_size"],
+        shuffle=training and sampler is None,
         sampler=sampler,
-        num_workers=training["num_workers"],
+        num_workers=config["training"]["num_workers"],
         pin_memory=torch.cuda.is_available(),
     )
 
 
-def _predict(
+def predict(
     model: torch.nn.Module, loader: DataLoader, device: torch.device
-) -> tuple[list[int], list[float], list[str]]:
+) -> tuple[list[int], list[float]]:
     labels: list[int] = []
     scores: list[float] = []
-    paths: list[str] = []
     model.eval()
     with torch.inference_mode():
-        for images, batch_labels, batch_paths in loader:
+        for images, batch_labels, _ in loader:
             probabilities = model(images.to(device)).softmax(dim=1)[:, 1]
             labels.extend(batch_labels.tolist())
             scores.extend(probabilities.cpu().tolist())
-            paths.extend(batch_paths)
-    return labels, scores, paths
+    return labels, scores
 
 
-def _save_prediction_rows(
-    records: list[ImageRecord], labels: list[int], scores: list[float], path: Path
+def save_predictions(
+    records: list[ImageRecord], scores: list[float], path: Path
 ) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file)
         writer.writerow(["image_path", "label", "probability"])
-        writer.writerows(
-            (record.image_path, label, score)
-            for record, label, score in zip(records, labels, scores)
-        )
+        for record, score in zip(records, scores):
+            writer.writerow([record.image_path, record.label, score])
+
+
+def load_predictions(path: Path) -> tuple[list[str], list[int], list[float]]:
+    with path.open(newline="", encoding="utf-8") as file:
+        rows = list(csv.DictReader(file))
+    return (
+        [row["image_path"] for row in rows],
+        [int(row["label"]) for row in rows],
+        [float(row["probability"]) for row in rows],
+    )
+
+
+def load_selected_model(
+    config: dict[str, Any], device: torch.device
+) -> tuple[torch.nn.Module, torch.nn.Module]:
+    checkpoint = torch.load(
+        Path(config["paths"]["checkpoints_dir"]) / "best_model.pt",
+        map_location=device,
+        weights_only=True,
+    )
+    model, target_layer = build_model(checkpoint["model_name"], pretrained=False)
+    model.load_state_dict(checkpoint["model_state"])
+    return model.to(device).eval(), target_layer
+
+
+def _run_settings(config: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "image_size": config["models"]["image_size"],
+        "batch_size": config["training"]["batch_size"],
+        "learning_rate": config["training"]["learning_rate"],
+        "weight_decay": config["training"]["weight_decay"],
+        "tuning_fraction": config["splits"]["tuning_fraction"],
+        "seed": config["project"]["seed"],
+    }
 
 
 def _run_experiment(
@@ -136,21 +144,19 @@ def _run_experiment(
     train_records: list[ImageRecord],
     tuning_records: list[ImageRecord],
     config: dict[str, Any],
-    seed: int,
 ) -> dict[str, Any]:
+    seed = config["project"]["seed"]
     set_seed(seed)
-    device = choose_device(config["training"]["device"])
-    run_dir = (
-        Path(config["paths"]["checkpoints_dir"])
-        / model_name
-        / balance_method
-    )
+    device = choose_device()
+    run_dir = Path(config["paths"]["checkpoints_dir"]) / model_name / balance_method
     run_dir.mkdir(parents=True, exist_ok=True)
     last_path = run_dir / "last.pt"
     best_path = run_dir / "best.pt"
+    settings = _run_settings(config)
+
+    resuming = last_path.is_file()
     model, _ = build_model(
-        model_name,
-        pretrained=config["models"]["pretrained"] and not last_path.is_file(),
+        model_name, pretrained=config["models"]["pretrained"] and not resuming
     )
     model.to(device)
     optimizer = torch.optim.AdamW(
@@ -158,60 +164,58 @@ def _run_experiment(
         lr=config["training"]["learning_rate"],
         weight_decay=config["training"]["weight_decay"],
     )
-    criterion = torch.nn.CrossEntropyLoss(
-        weight=_class_weights(train_records, device)
-        if balance_method == "weighted_loss"
-        else None
+    loss_weights = None
+    if balance_method == "weighted_loss":
+        counts = _class_counts(train_records)
+        loss_weights = torch.tensor(
+            len(train_records) / (2.0 * counts), dtype=torch.float32, device=device
+        )
+    criterion = torch.nn.CrossEntropyLoss(weight=loss_weights)
+    train_loader = make_loader(
+        train_records, config, training=True, balance_method=balance_method
     )
-    train_loader = _make_loader(
-        train_records,
-        config,
-        augment=True,
-        shuffle=True,
-        balance_method=balance_method,
-    )
-    tuning_loader = _make_loader(
-        tuning_records, config, augment=False, shuffle=False
-    )
-    best_auc = -1.0
+    tuning_loader = make_loader(tuning_records, config)
+
     start_epoch = 0
-    if config["training"]["resume"] and last_path.is_file():
-        state = torch.load(last_path, map_location=device, weights_only=False)
+    best_auc = -1.0
+    history: list[dict[str, float]] = []
+    if resuming:
+        state = torch.load(last_path, map_location=device, weights_only=True)
+        if state["settings"] != settings:
+            raise RuntimeError(
+                f"{run_dir} was trained with other settings: {state['settings']}. "
+                "Delete this folder on Drive to train again with the new ones."
+            )
         model.load_state_dict(state["model_state"])
         optimizer.load_state_dict(state["optimizer_state"])
         start_epoch = state["epoch"] + 1
         best_auc = state["best_auc"]
+        history = state["history"]
+        print(f"{model_name} / {balance_method}: {start_epoch} epochs already done")
+
     epochs = config["training"]["epochs"]
     for epoch in range(start_epoch, epochs):
+        # A seed per epoch gives a resumed run the same image order as an unbroken one.
+        set_seed(seed + epoch)
         model.train()
         loss_sum = 0.0
-        sample_count = 0
         for images, labels, _ in train_loader:
             images = images.to(device)
             labels = labels.to(device)
-            optimizer.zero_grad(set_to_none=True)
-            logits = model(images)
-            loss = criterion(logits, labels)
+            optimizer.zero_grad()
+            loss = criterion(model(images), labels)
             loss.backward()
             optimizer.step()
             loss_sum += loss.item() * labels.size(0)
-            sample_count += labels.size(0)
-        tuning_labels, tuning_scores, _ = _predict(model, tuning_loader, device)
-        if len(set(tuning_labels)) != 2:
-            raise ValueError("The tuning split must contain both classes.")
+        tuning_labels, tuning_scores = predict(model, tuning_loader, device)
         tuning_auc = float(roc_auc_score(tuning_labels, tuning_scores))
-        epoch_state = {
-            "epoch": epoch,
-            "model_state": model.state_dict(),
-            "optimizer_state": optimizer.state_dict(),
-            "best_auc": max(best_auc, tuning_auc),
-            "model_name": model_name,
-            "balance_method": balance_method,
-        }
-        _atomic_torch_save(epoch_state, last_path)
+        train_loss = loss_sum / len(train_records)
+        history.append(
+            {"epoch": epoch + 1, "train_loss": train_loss, "tuning_auc": tuning_auc}
+        )
         if tuning_auc > best_auc:
             best_auc = tuning_auc
-            _atomic_torch_save(
+            save_checkpoint(
                 {
                     "model_state": model.state_dict(),
                     "model_name": model_name,
@@ -221,129 +225,94 @@ def _run_experiment(
                 },
                 best_path,
             )
+        save_checkpoint(
+            {
+                "epoch": epoch,
+                "model_state": model.state_dict(),
+                "optimizer_state": optimizer.state_dict(),
+                "best_auc": best_auc,
+                "history": history,
+                "settings": settings,
+            },
+            last_path,
+        )
         print(
             f"{model_name} / {balance_method} / epoch {epoch + 1}/{epochs}: "
-            f"loss={loss_sum / sample_count:.4f}, tuning_auc={tuning_auc:.4f}"
+            f"loss={train_loss:.4f}, tuning_auc={tuning_auc:.4f}",
+            flush=True,
         )
-    if not best_path.is_file():
-        raise RuntimeError(f"No best checkpoint was written for {run_dir}.")
-    best_state = torch.load(best_path, map_location=device, weights_only=False)
+
+    best_state = torch.load(best_path, map_location=device, weights_only=True)
     model.load_state_dict(best_state["model_state"])
-    tuning_labels, tuning_scores, _ = _predict(model, tuning_loader, device)
+    _, tuning_scores = predict(model, tuning_loader, device)
     predictions_path = run_dir / "tuning_predictions.csv"
-    _save_prediction_rows(
-        tuning_records, tuning_labels, tuning_scores, predictions_path
-    )
-    summary = {
+    save_predictions(tuning_records, tuning_scores, predictions_path)
+    return {
         "model_name": model_name,
         "balance_method": balance_method,
-        "tuning_auc": float(best_state["tuning_auc"]),
-        "best_epoch": int(best_state["epoch"]),
+        "tuning_auc": best_state["tuning_auc"],
+        "best_epoch": best_state["epoch"] + 1,
         "checkpoint_path": str(best_path),
         "tuning_predictions_path": str(predictions_path),
+        "history": history,
     }
-    _atomic_json_save(summary, run_dir / "summary.json")
-    return summary
 
 
 def prepare_splits(
     dataset_root: str | Path, config: dict[str, Any]
-) -> tuple[list[ImageRecord], list[ImageRecord], list[ImageRecord], list[ImageRecord], dict[str, Any]]:
-    train_all, test_records, annotations = make_public_records(dataset_root, config)
-    training_records, tuning_records = create_train_tuning_split(
-        train_all,
-        config["splits"]["tuning_fraction"],
-        config["project"]["seed"],
+) -> tuple[
+    list[ImageRecord],
+    list[ImageRecord],
+    list[ImageRecord],
+    dict[str, list[dict[str, Any]]],
+    list[dict[str, str]],
+]:
+    official_train, test_records, annotations, excluded = make_public_records(
+        dataset_root, config
     )
-    return training_records, tuning_records, test_records, train_all, annotations
+    train_records, tuning_records = create_train_tuning_split(
+        official_train, config["splits"]["tuning_fraction"], config["project"]["seed"]
+    )
+    return train_records, tuning_records, test_records, annotations, excluded
 
 
-def train_all(
-    dataset_root: str | Path, config: dict[str, Any]
-) -> dict[str, Any]:
-    seed = config["project"]["seed"]
-    set_seed(seed)
-    train_records, tuning_records, test_records, train_all, annotations = (
-        prepare_splits(dataset_root, config)
+def train_all(dataset_root: str | Path, config: dict[str, Any]) -> dict[str, Any]:
+    metrics_dir = Path(config["paths"]["metrics_dir"])
+    if (metrics_dir / "final_test_lock.json").is_file():
+        raise RuntimeError(
+            "The final test (notebook 03) has already started. Training again now "
+            "would mean choosing a model after seeing the test split."
+        )
+    train_records, tuning_records, test_records, _, excluded = prepare_splits(
+        dataset_root, config
     )
-    output_dir = Path(config["paths"]["outputs_dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
-    raw_split_files = discover_split_files(
-        dataset_root,
-        config["data"].get("train_list"),
-        config["data"].get("val_list"),
-    )
-    raw_public_records = read_split_list(
-        raw_split_files["train"], dataset_root, "train"
-    ) + read_split_list(raw_split_files["val"], dataset_root, "val")
-    dual_names = {
-        name
-        for name, entries in annotations.items()
-        if {entry["category_id"] for entry in entries} == {1, 2}
-    }
-    excluded_dual_count = sum(
-        Path(record.image_path).name.lower() in dual_names
-        for record in raw_public_records
-        if record.label == 1
-    )
-    manifest = {
-        "training": records_to_dicts(train_records),
-        "tuning": records_to_dicts(tuning_records),
-        "official_train_after_exclusion": records_to_dicts(train_all),
-        "official_val_after_exclusion": records_to_dicts(test_records),
-    }
-    _atomic_json_save(manifest, output_dir / "split_manifest.json")
-    model_summaries = []
-    for model_name in config["models"]["names"]:
-        for balance_method in config["training"]["balance_methods"]:
-            model_summaries.append(
-                _run_experiment(
-                    model_name,
-                    balance_method,
-                    train_records,
-                    tuning_records,
-                    config,
-                    seed,
-                )
-            )
-    selected = max(model_summaries, key=lambda row: row["tuning_auc"])
-    selected_checkpoint = Path(selected["checkpoint_path"])
-    best_model_path = Path(config["paths"]["checkpoints_dir"]) / "best_model.pt"
-    shutil.copy2(selected_checkpoint, best_model_path)
-    with Path(selected["tuning_predictions_path"]).open(
-        newline="", encoding="utf-8"
-    ) as file:
-        selected_predictions = list(csv.DictReader(file))
-    tuning_payload = {
-        "model_name": selected["model_name"],
-        "balance_method": selected["balance_method"],
-        "tuning_auc": selected["tuning_auc"],
-        "labels": [int(row["label"]) for row in selected_predictions],
-        "probabilities": [
-            float(row["probability"]) for row in selected_predictions
-        ],
-        "image_paths": [row["image_path"] for row in selected_predictions],
-    }
-    _atomic_json_save(
-        tuning_payload, output_dir / "selected_tuning_predictions.json"
-    )
-    _atomic_json_save(
+    save_json(
         {
-            "model_name": selected["model_name"],
-            "balance_method": selected["balance_method"],
-            "tuning_auc": selected["tuning_auc"],
+            "training": records_to_dicts(train_records),
+            "tuning": records_to_dicts(tuning_records),
+            "final_test": records_to_dicts(test_records),
+            "excluded": excluded,
         },
-        output_dir / "selected_model.json",
+        metrics_dir / "split_manifest.json",
     )
-    result = {
-        "runs": model_summaries,
-        "selected_model": selected,
-        "best_model_path": str(best_model_path),
-        "training_count": len(train_records),
-        "tuning_count": len(tuning_records),
-        "official_val_count": len(test_records),
-        "excluded_dual_type_count": excluded_dual_count,
-    }
-    _atomic_json_save(result, output_dir / "training_summary.json")
-    print(json.dumps(result, indent=2))
-    return result
+    print(
+        f"Images: {len(train_records)} training, {len(tuning_records)} tuning, "
+        f"{len(test_records)} final test, {len(excluded)} excluded"
+    )
+    runs = [
+        _run_experiment(model_name, balance_method, train_records, tuning_records, config)
+        for model_name in config["models"]["names"]
+        for balance_method in config["training"]["balance_methods"]
+    ]
+    selected = max(runs, key=lambda run: run["tuning_auc"])
+    shutil.copyfile(
+        selected["checkpoint_path"],
+        Path(config["paths"]["checkpoints_dir"]) / "best_model.pt",
+    )
+    shutil.copyfile(
+        selected["tuning_predictions_path"],
+        metrics_dir / "selected_tuning_predictions.csv",
+    )
+    summary = {"runs": runs, "selected": selected}
+    save_json(summary, metrics_dir / "training_summary.json")
+    return summary
