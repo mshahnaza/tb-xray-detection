@@ -16,13 +16,20 @@ sys.path.insert(0, str(PROJECT_ROOT))
 
 from scripts.make_fake_dataset import make_fake_archive
 from src.config import DEFAULT_CONFIG_PATH
-from src.dataset import discover_split_files, load_annotations, make_public_records
+from src.dataset import (
+    TBXrayDataset,
+    discover_split_files,
+    external_records,
+    load_annotations,
+    make_public_records,
+    source_and_label,
+    split_external,
+)
 from src.download import prepare_dataset
 from src.evaluate import choose_sensitivity_threshold, evaluate_final_test
-from src.external import external_records, youden_threshold
 from src.gradcam import box_area_share, pointing_game_hit
 from src.shortcuts import cover_boxes, keep_frame, move_boxes
-from src.train import train_all
+from src.train import save_predictions, train_all
 
 
 @pytest.fixture(scope="module")
@@ -33,6 +40,7 @@ def config(tmp_path_factory: pytest.TempPathFactory) -> dict:
     settings["paths"].update(
         archive_path=str(make_fake_archive(work_dir)),
         extraction_dir=str(work_dir / "extracted"),
+        first_model_metrics_dir=str(work_dir / "first_model"),
         outputs_dir=str(outputs),
         **{
             f"{name}_dir": str(outputs / name)
@@ -93,11 +101,6 @@ def test_threshold_reaches_target_sensitivity() -> None:
     assert choose_sensitivity_threshold(labels, scores, 1.0) == 0.1
 
 
-def test_youden_threshold() -> None:
-    labels = [0, 0, 0, 1, 1, 1]
-    assert youden_threshold(labels, [0.1, 0.2, 0.3, 0.4, 0.8, 0.9]) == 0.4
-
-
 def test_pointing_game() -> None:
     heatmap = np.zeros((64, 64), dtype=np.float32)
     heatmap[20, 40] = 1.0
@@ -137,12 +140,29 @@ def test_dataset_rules(config: dict) -> None:
     assert len(annotations["tb1188.png"]) == 1
 
 
+def test_external_split_keeps_montgomery_unseen(config: dict) -> None:
+    parts = split_external(prepare_dataset(config), config)
+    paths = [{record.image_path for record in part} for part in parts]
+    assert [len(part) for part in paths] == [5, 4, 16]
+    assert not paths[0] & paths[1] and not (paths[0] | paths[1]) & paths[2]
+    for part in paths[:2]:
+        assert {source_and_label(path)[0] for path in part} == {"Shenzhen", "DA+DB"}
+        assert {source_and_label(path)[1] for path in part} == {0, 1}
+
+
+def test_augmentation_keeps_the_input_shape(config: dict) -> None:
+    records = split_external(prepare_dataset(config), config)[0]
+    dataset = TBXrayDataset(records, 64, [0.5] * 3, [0.5] * 3, augment=True)
+    for _ in range(20):
+        assert dataset[0][0].shape == (3, 64, 64)
+
+
 def test_notebooks_in_order(config: dict) -> None:
     output = run_notebook("01_data_download_and_check.ipynb")
     assert "COUNT CHECK" in output
 
     run_notebook("02_classification.ipynb")
-    assert len(read_metrics(config, "training_summary.json")["runs"]) == 4
+    assert len(read_metrics(config, "training_summary.json")["runs"]) == 2
     assert "1 epochs already done" in run_notebook("02_classification.ipynb")
 
     run_notebook("03_evaluation.ipynb")
@@ -165,12 +185,18 @@ def test_notebooks_in_order(config: dict) -> None:
     run_notebook("05_detection_yolo.ipynb")
     assert 0.0 <= read_metrics(config, "yolo_metrics.json")["final_test_map50"] <= 1.0
 
-    output = run_notebook("07_external_check.ipynb")
-    assert "Montgomery, 1: 4" in output
-    records = external_records(prepare_dataset(config))
-    assert (len(records), sum(record.label for record in records)) == (25, 12)
+    first_model_dir = Path(config["paths"]["first_model_metrics_dir"])
+    first_model_dir.mkdir()
+    (first_model_dir / "final_test_metrics.json").write_text('{"threshold": 0.5}')
+    save_predictions(
+        external_records(prepare_dataset(config)),
+        [0.4, 0.6, 0.5, 0.3, 0.7] * 5,
+        first_model_dir / "external_predictions.csv",
+    )
+    assert "Montgomery, 1: 4" in run_notebook("07_external_check.ipynb")
     external = read_metrics(config, "external_metrics.json")
-    assert external["Shenzhen"]["youden"]["confusion"].keys() == {"tn", "fp", "fn", "tp"}
+    assert sum(external["Montgomery"]["first"]["confusion"].values()) == 8
+    assert sum(external["Shenzhen"]["new"]["confusion"].values()) == 4
     assert "Using the saved external predictions" in run_notebook("07_external_check.ipynb")
 
     run_notebook("08_shortcut_check.ipynb")

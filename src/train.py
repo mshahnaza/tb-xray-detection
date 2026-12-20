@@ -17,6 +17,8 @@ from src.dataset import (
     create_train_tuning_split,
     make_public_records,
     records_to_dicts,
+    source_and_label,
+    split_external,
 )
 from src.model import build_model
 
@@ -127,6 +129,16 @@ def load_selected_model(
     return model.to(device).eval(), target_layer
 
 
+def auc_by_source(records: list[ImageRecord], scores: list[float]) -> dict[str, float]:
+    sources = np.array([source_and_label(record.image_path)[0] for record in records])
+    labels = np.array([record.label for record in records])
+    values = np.asarray(scores)
+    return {
+        str(source): float(roc_auc_score(labels[sources == source], values[sources == source]))
+        for source in np.unique(sources)
+    }
+
+
 def _run_settings(config: dict[str, Any]) -> dict[str, Any]:
     return {
         "image_size": config["models"]["image_size"],
@@ -134,6 +146,7 @@ def _run_settings(config: dict[str, Any]) -> dict[str, Any]:
         "learning_rate": config["training"]["learning_rate"],
         "weight_decay": config["training"]["weight_decay"],
         "tuning_fraction": config["splits"]["tuning_fraction"],
+        "extra_sources": config["extra_sources"],
         "seed": config["project"]["seed"],
     }
 
@@ -207,11 +220,17 @@ def _run_experiment(
             loss.backward()
             optimizer.step()
             loss_sum += loss.item() * labels.size(0)
-        tuning_labels, tuning_scores = predict(model, tuning_loader, device)
-        tuning_auc = float(roc_auc_score(tuning_labels, tuning_scores))
+        _, tuning_scores = predict(model, tuning_loader, device)
+        source_auc = auc_by_source(tuning_records, tuning_scores)
+        tuning_auc = float(np.mean(list(source_auc.values())))
         train_loss = loss_sum / len(train_records)
         history.append(
-            {"epoch": epoch + 1, "train_loss": train_loss, "tuning_auc": tuning_auc}
+            {
+                "epoch": epoch + 1,
+                "train_loss": train_loss,
+                "tuning_auc": tuning_auc,
+                "auc_by_source": source_auc,
+            }
         )
         if tuning_auc > best_auc:
             best_auc = tuning_auc
@@ -238,7 +257,8 @@ def _run_experiment(
         )
         print(
             f"{model_name} / {balance_method} / epoch {epoch + 1}/{epochs}: "
-            f"loss={train_loss:.4f}, tuning_auc={tuning_auc:.4f}",
+            f"loss={train_loss:.4f}, tuning_auc={tuning_auc:.4f} "
+            + str({source: round(auc, 3) for source, auc in source_auc.items()}),
             flush=True,
         )
 
@@ -286,18 +306,25 @@ def train_all(dataset_root: str | Path, config: dict[str, Any]) -> dict[str, Any
     train_records, tuning_records, test_records, _, excluded = prepare_splits(
         dataset_root, config
     )
+    extra_train, extra_tuning, extra_test = split_external(dataset_root, config)
+    train_records += extra_train * config["extra_sources"]["repeat_per_epoch"]
+    tuning_records += extra_tuning
     save_json(
         {
             "training": records_to_dicts(train_records),
             "tuning": records_to_dicts(tuning_records),
             "final_test": records_to_dicts(test_records),
+            "external_test": records_to_dicts(extra_test),
             "excluded": excluded,
         },
         metrics_dir / "split_manifest.json",
     )
     print(
         f"Images: {len(train_records)} training, {len(tuning_records)} tuning, "
-        f"{len(test_records)} final test, {len(excluded)} excluded"
+        f"{len(test_records)} final test, {len(excluded)} excluded\n"
+        f"From other sources: {len(extra_train)} training images, each used "
+        f"{config['extra_sources']['repeat_per_epoch']} times per epoch, "
+        f"{len(extra_tuning)} tuning, {len(extra_test)} external test"
     )
     runs = [
         _run_experiment(model_name, balance_method, train_records, tuning_records, config)

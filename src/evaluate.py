@@ -8,7 +8,7 @@ import numpy as np
 from PIL import Image
 from sklearn.metrics import confusion_matrix, roc_auc_score, roc_curve
 
-from src.dataset import ImageRecord
+from src.dataset import ImageRecord, source_and_label
 from src.train import (
     choose_device,
     load_predictions,
@@ -21,7 +21,9 @@ from src.train import (
 
 
 def choose_sensitivity_threshold(
-    labels: list[int], scores: list[float], target_sensitivity: float
+    labels: list[int] | np.ndarray,
+    scores: list[float] | np.ndarray,
+    target_sensitivity: float,
 ) -> float:
     tb_scores = np.sort(np.asarray(scores)[np.asarray(labels) == 1])[::-1]
     needed = int(np.ceil(target_sensitivity * len(tb_scores) - 1e-9))
@@ -29,11 +31,18 @@ def choose_sensitivity_threshold(
 
 
 def tuning_threshold(config: dict[str, Any]) -> float:
-    _, labels, scores = load_predictions(
+    paths, labels, scores = load_predictions(
         Path(config["paths"]["metrics_dir"]) / "selected_tuning_predictions.csv"
     )
-    return choose_sensitivity_threshold(
-        labels, scores, config["evaluation"]["target_sensitivity"]
+    from_tbx11k = np.array([source_and_label(path)[0] == "TBX11K" for path in paths])
+    # The lower threshold keeps the sensitivity on both kinds of images.
+    return min(
+        choose_sensitivity_threshold(
+            np.asarray(labels)[group],
+            np.asarray(scores)[group],
+            config["evaluation"]["tuning_sensitivity"],
+        )
+        for group in (from_tbx11k, ~from_tbx11k)
     )
 
 

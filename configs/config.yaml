@@ -5,11 +5,12 @@ paths:
   archive_id: 1r-oNYTPiPCOUzSjChjCIYTdkjBTugqxR
   archive_path: /content/drive/MyDrive/tb_data/TBX11K.zip
   extraction_dir: /content/tb_data
-  outputs_dir: /content/drive/MyDrive/tb_data/project_outputs
-  checkpoints_dir: /content/drive/MyDrive/tb_data/project_outputs/checkpoints
-  metrics_dir: /content/drive/MyDrive/tb_data/project_outputs/metrics
-  figures_dir: /content/drive/MyDrive/tb_data/project_outputs/figures
-  gradcam_dir: /content/drive/MyDrive/tb_data/project_outputs/gradcam
+  outputs_dir: /content/drive/MyDrive/tb_data/project_outputs_v2
+  checkpoints_dir: /content/drive/MyDrive/tb_data/project_outputs_v2/checkpoints
+  metrics_dir: /content/drive/MyDrive/tb_data/project_outputs_v2/metrics
+  figures_dir: /content/drive/MyDrive/tb_data/project_outputs_v2/figures
+  gradcam_dir: /content/drive/MyDrive/tb_data/project_outputs_v2/gradcam
+  first_model_metrics_dir: /content/drive/MyDrive/tb_data/project_outputs/metrics
   yolo_dir: /content/drive/MyDrive/tb_data/project_outputs/yolo
 
 data:
@@ -44,6 +45,11 @@ data:
 splits:
   tuning_fraction: 0.15
 
+extra_sources:
+  training: [Shenzhen, DA+DB]
+  tuning_fraction: 0.3
+  repeat_per_epoch: 5
+
 models:
   names:
     - resnet18
@@ -61,9 +67,9 @@ training:
   num_workers: 2
   balance_methods:
     - weighted_loss
-    - weighted_sampler
 
 evaluation:
+  tuning_sensitivity: 0.95
   target_sensitivity: 0.90
   target_specificity: 0.70
   bootstrap_samples: 1000

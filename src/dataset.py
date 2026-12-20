@@ -418,6 +418,71 @@ def create_train_tuning_split(
     return list(train), list(tuning)
 
 
+def source_and_label(path: str | Path) -> tuple[str, int]:
+    # Same file name rules as mmdet/datasets/pipelines/loading.py in the TBX11K code.
+    path = Path(path)
+    if path.parent.name in CLASS_LABELS:
+        return "TBX11K", CLASS_LABELS[path.parent.name]
+    if path.name.startswith("MCUCXR"):
+        return "Montgomery", int(path.stem[-1] == "1")
+    if path.name.startswith("CHNCXR"):
+        return "Shenzhen", int(path.stem[-1] == "1")
+    if "da+db" in path.parts:
+        return "DA+DB", int(path.name.startswith("p"))
+    raise ValueError(f"Unknown image source: {path}")
+
+
+def external_records(dataset_root: str | Path) -> list[ImageRecord]:
+    return [
+        ImageRecord(str(path), source_and_label(path)[1], "external")
+        for path in sorted((Path(dataset_root) / "imgs" / "extra").rglob("*"))
+        if path.suffix.lower() in IMAGE_SUFFIXES
+    ]
+
+
+def split_external(
+    dataset_root: str | Path, config: dict[str, Any]
+) -> tuple[list[ImageRecord], list[ImageRecord], list[ImageRecord]]:
+    """Return training, tuning and test images from the other sources.
+
+    The archive already divides them into train and val folders. Sources listed in
+    extra_sources.training give their train folder to training and tuning. Everything
+    else is for testing, including every image of a source that is not listed.
+    """
+    settings = config["extra_sources"]
+    available: dict[str, list[ImageRecord]] = {
+        source: [] for source in settings["training"]
+    }
+    test = []
+    for record in external_records(dataset_root):
+        source = source_and_label(record.image_path)[0]
+        if source in available and Path(record.image_path).parent.name == "train":
+            available[source].append(record)
+        else:
+            test.append(record)
+    training, tuning = [], []
+    for records in available.values():
+        train_part, tuning_part = create_train_tuning_split(
+            records, settings["tuning_fraction"], config["project"]["seed"]
+        )
+        training += train_part
+        tuning += tuning_part
+    return training, tuning, test
+
+
+class RandomDownscale:
+    """Lower the resolution by a random factor, so that sharpness is not a hint."""
+
+    def __init__(self, smallest: float) -> None:
+        self.smallest = smallest
+
+    def __call__(self, image: Image.Image) -> Image.Image:
+        factor = float(torch.empty(1).uniform_(self.smallest, 1.0))
+        width, height = image.size
+        small = image.resize((round(width * factor), round(height * factor)))
+        return small.resize((width, height))
+
+
 class TBXrayDataset(Dataset):
     def __init__(
         self,
@@ -433,7 +498,13 @@ class TBXrayDataset(Dataset):
             operations.extend(
                 [
                     transforms.RandomRotation(10),
-                    transforms.ColorJitter(brightness=0.1, contrast=0.1),
+                    transforms.RandomResizedCrop(
+                        image_size, scale=(0.75, 1.0), ratio=(0.9, 1.1)
+                    ),
+                    transforms.ColorJitter(brightness=0.3, contrast=0.3),
+                    transforms.RandomAutocontrast(0.3),
+                    transforms.RandomAdjustSharpness(2.5, p=0.3),
+                    transforms.RandomApply([RandomDownscale(0.3)], p=0.5),
                 ]
             )
         operations.extend([transforms.ToTensor(), transforms.Normalize(mean, std)])
