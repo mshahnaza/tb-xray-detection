@@ -18,3 +18,4 @@ weights/
 .test-data/
 !results/figures/roc_curve.png
 !results/figures/confusion_matrix.png
+!results/figures/external_roc_curve.png

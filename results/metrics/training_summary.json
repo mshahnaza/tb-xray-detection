@@ -1,0 +1,304 @@
+{
+  "runs": [
+    {
+      "model_name": "resnet18",
+      "balance_method": "weighted_loss",
+      "tuning_auc": 0.9996515499574117,
+      "best_epoch": 9,
+      "checkpoint_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/resnet18/weighted_loss/best.pt",
+      "tuning_predictions_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/resnet18/weighted_loss/tuning_predictions.csv",
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 0.22336905178447158,
+          "tuning_auc": 0.9856103037968149
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.10047643010048464,
+          "tuning_auc": 0.9922308546059933
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.08710108972928576,
+          "tuning_auc": 0.9931858658338281
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.050066735561137915,
+          "tuning_auc": 0.9991482332292285
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.03237695029917901,
+          "tuning_auc": 0.9995870221717471
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.03579266117103358,
+          "tuning_auc": 0.9979222053016028
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.04700970551210499,
+          "tuning_auc": 0.9979738275301344
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.045511860990909155,
+          "tuning_auc": 0.9978318664016725
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.022461273214470435,
+          "tuning_auc": 0.9996515499574117
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.012068353536782109,
+          "tuning_auc": 0.9985416720439821
+        }
+      ]
+    },
+    {
+      "model_name": "resnet18",
+      "balance_method": "weighted_sampler",
+      "tuning_auc": 0.9996902666288103,
+      "best_epoch": 5,
+      "checkpoint_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/resnet18/weighted_sampler/best.pt",
+      "tuning_predictions_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/resnet18/weighted_sampler/tuning_predictions.csv",
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 0.12984796018268208,
+          "tuning_auc": 0.9961670495315282
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.062402679994009135,
+          "tuning_auc": 0.9985287664868492
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.044054356884952996,
+          "tuning_auc": 0.9990578943292981
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.03810792963846513,
+          "tuning_auc": 0.9985545776011151
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.015032180050485627,
+          "tuning_auc": 0.9996902666288103
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.020692819146162653,
+          "tuning_auc": 0.9993805332576208
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.020482648209129466,
+          "tuning_auc": 0.9982061275585267
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.023960964856766787,
+          "tuning_auc": 0.9995483055003485
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.01957970945187932,
+          "tuning_auc": 0.9969155718452365
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.03541062329886421,
+          "tuning_auc": 0.9994192499290194
+        }
+      ]
+    },
+    {
+      "model_name": "efficientnet_b0",
+      "balance_method": "weighted_loss",
+      "tuning_auc": 0.9999870944428672,
+      "best_epoch": 7,
+      "checkpoint_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_loss/best.pt",
+      "tuning_predictions_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_loss/tuning_predictions.csv",
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 0.21578366985675537,
+          "tuning_auc": 0.9982835609013242
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.08761685085112132,
+          "tuning_auc": 0.9996773610716775
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.04922092512351927,
+          "tuning_auc": 0.9997935110858736
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.02770810607320178,
+          "tuning_auc": 0.9999483777714684
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.022962113372311844,
+          "tuning_auc": 0.9999354722143355
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.02420502426302615,
+          "tuning_auc": 0.9994450610432852
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.02302583600766128,
+          "tuning_auc": 0.9999870944428672
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.019344110374647533,
+          "tuning_auc": 0.9998451333144052
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.02058676100061651,
+          "tuning_auc": 0.9997547944144749
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.017614278198050868,
+          "tuning_auc": 0.9996902666288103
+        }
+      ]
+    },
+    {
+      "model_name": "efficientnet_b0",
+      "balance_method": "weighted_sampler",
+      "tuning_auc": 0.9999741888857342,
+      "best_epoch": 9,
+      "checkpoint_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_sampler/best.pt",
+      "tuning_predictions_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_sampler/tuning_predictions.csv",
+      "history": [
+        {
+          "epoch": 1,
+          "train_loss": 0.14616003834940247,
+          "tuning_auc": 0.9994321554861524
+        },
+        {
+          "epoch": 2,
+          "train_loss": 0.05465338471493742,
+          "tuning_auc": 0.9997160777430761
+        },
+        {
+          "epoch": 3,
+          "train_loss": 0.03516958288993247,
+          "tuning_auc": 0.9999612833286013
+        },
+        {
+          "epoch": 4,
+          "train_loss": 0.021488241072103252,
+          "tuning_auc": 0.9999225666572025
+        },
+        {
+          "epoch": 5,
+          "train_loss": 0.010025295424729389,
+          "tuning_auc": 0.9997031721859433
+        },
+        {
+          "epoch": 6,
+          "train_loss": 0.011331771131783564,
+          "tuning_auc": 0.9996515499574117
+        },
+        {
+          "epoch": 7,
+          "train_loss": 0.025367904106733844,
+          "tuning_auc": 0.9998967555429368
+        },
+        {
+          "epoch": 8,
+          "train_loss": 0.006061736176516936,
+          "tuning_auc": 0.9999483777714684
+        },
+        {
+          "epoch": 9,
+          "train_loss": 0.0054092140559331165,
+          "tuning_auc": 0.9999741888857342
+        },
+        {
+          "epoch": 10,
+          "train_loss": 0.020101897841746486,
+          "tuning_auc": 0.9997806055287407
+        }
+      ]
+    }
+  ],
+  "selected": {
+    "model_name": "efficientnet_b0",
+    "balance_method": "weighted_loss",
+    "tuning_auc": 0.9999870944428672,
+    "best_epoch": 7,
+    "checkpoint_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_loss/best.pt",
+    "tuning_predictions_path": "/content/drive/MyDrive/tb_data/project_outputs/checkpoints/efficientnet_b0/weighted_loss/tuning_predictions.csv",
+    "history": [
+      {
+        "epoch": 1,
+        "train_loss": 0.21578366985675537,
+        "tuning_auc": 0.9982835609013242
+      },
+      {
+        "epoch": 2,
+        "train_loss": 0.08761685085112132,
+        "tuning_auc": 0.9996773610716775
+      },
+      {
+        "epoch": 3,
+        "train_loss": 0.04922092512351927,
+        "tuning_auc": 0.9997935110858736
+      },
+      {
+        "epoch": 4,
+        "train_loss": 0.02770810607320178,
+        "tuning_auc": 0.9999483777714684
+      },
+      {
+        "epoch": 5,
+        "train_loss": 0.022962113372311844,
+        "tuning_auc": 0.9999354722143355
+      },
+      {
+        "epoch": 6,
+        "train_loss": 0.02420502426302615,
+        "tuning_auc": 0.9994450610432852
+      },
+      {
+        "epoch": 7,
+        "train_loss": 0.02302583600766128,
+        "tuning_auc": 0.9999870944428672
+      },
+      {
+        "epoch": 8,
+        "train_loss": 0.019344110374647533,
+        "tuning_auc": 0.9998451333144052
+      },
+      {
+        "epoch": 9,
+        "train_loss": 0.02058676100061651,
+        "tuning_auc": 0.9997547944144749
+      },
+      {
+        "epoch": 10,
+        "train_loss": 0.017614278198050868,
+        "tuning_auc": 0.9996902666288103
+      }
+    ]
+  }
+}

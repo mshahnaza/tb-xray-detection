@@ -1,0 +1,22 @@
+{
+  "threshold": 0.9598481059074402,
+  "roc_auc": 0.9997733160621761,
+  "roc_auc_interval": [
+    0.9994515320775486,
+    0.999972872484283
+  ],
+  "confidence_level": 0.95,
+  "sensitivity": 0.8341968911917098,
+  "specificity": 1.0,
+  "meets_who_minimum": false,
+  "confusion": {
+    "tn": 1600,
+    "fp": 0,
+    "fn": 32,
+    "tp": 161
+  },
+  "specificity_by_group": {
+    "health": 1.0,
+    "sick": 1.0
+  }
+}
