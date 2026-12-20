@@ -30,6 +30,7 @@ Open each notebook in Colab: File, Open notebook, GitHub, `mshahnaza/tb-xray-det
 | 04_gradcam | heatmaps and the pointing game | T4 |
 | 05_detection_yolo | optional lesion detector | T4, long |
 | 06_demo | Gradio app | optional |
+| 07_external_check | tests the finished model on images from other sources | optional |
 
 Every notebook can be started in a new session. It mounts Drive, pulls the code and extracts the images again if needed. After a disconnect, run all cells again: training continues from the last finished epoch.
 
@@ -43,6 +44,7 @@ Results are written to `MyDrive/tb_data/project_outputs`, in the folders `checkp
 - `src/model.py`: ResNet-18 and EfficientNet-B0
 - `src/train.py`: training, checkpoints, model choice
 - `src/evaluate.py`: threshold, metrics, plots
+- `src/external.py`: check on the Montgomery, Shenzhen, DA and DB images
 - `src/gradcam.py`: heatmaps and the pointing game
 - `src/detection.py`: YOLO training and evaluation
 - `app/app.py`: the demo
@@ -56,7 +58,7 @@ python -m pip install -r requirements.txt
 python -m pytest
 ```
 
-The test creates a small fake dataset in a temporary folder and runs notebooks 01 to 05 and the demo on it, on the CPU.
+The test creates a small fake dataset in a temporary folder and runs every notebook except 06 and the demo app on it, on the CPU.
 
 ## Sources
 

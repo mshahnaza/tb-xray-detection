@@ -19,6 +19,7 @@ from src.config import DEFAULT_CONFIG_PATH
 from src.dataset import discover_split_files, load_annotations, make_public_records
 from src.download import prepare_dataset
 from src.evaluate import choose_sensitivity_threshold, evaluate_final_test
+from src.external import external_records, youden_threshold
 from src.gradcam import box_area_share, pointing_game_hit
 from src.train import train_all
 
@@ -90,6 +91,11 @@ def test_threshold_reaches_target_sensitivity() -> None:
     assert choose_sensitivity_threshold(labels, scores, 1.0) == 0.1
 
 
+def test_youden_threshold() -> None:
+    labels = [0, 0, 0, 1, 1, 1]
+    assert youden_threshold(labels, [0.1, 0.2, 0.3, 0.4, 0.8, 0.9]) == 0.4
+
+
 def test_pointing_game() -> None:
     heatmap = np.zeros((64, 64), dtype=np.float32)
     heatmap[20, 40] = 1.0
@@ -141,6 +147,14 @@ def test_notebooks_in_order(config: dict) -> None:
     (Path(config["paths"]["metrics_dir"]) / "yolo_metrics.json").unlink()
     run_notebook("05_detection_yolo.ipynb")
     assert 0.0 <= read_metrics(config, "yolo_metrics.json")["final_test_map50"] <= 1.0
+
+    output = run_notebook("07_external_check.ipynb")
+    assert "Montgomery, 1: 4" in output
+    records = external_records(prepare_dataset(config))
+    assert (len(records), sum(record.label for record in records)) == (25, 12)
+    external = read_metrics(config, "external_metrics.json")
+    assert external["Shenzhen"]["youden"]["confusion"].keys() == {"tn", "fp", "fn", "tp"}
+    assert "Using the saved external predictions" in run_notebook("07_external_check.ipynb")
 
     app = importlib.import_module("app.app")
     image = Image.fromarray(np.full((200, 300, 3), 90, dtype=np.uint8))

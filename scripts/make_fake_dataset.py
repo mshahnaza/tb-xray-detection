@@ -103,7 +103,17 @@ def make_fake_archive(target_dir: Path) -> Path:
             encoding="utf-8",
         )
 
-    _write_image(root / "imgs" / "extra" / "da" / "extra0001.png", rng, None)
+    _write_image(root / "imgs" / "extra" / "da+db" / "train" / "n9.png", rng, None)
+    for index in range(8):
+        label = index % 2
+        box = [20, 20, 30, 30] if label else None
+        split = "train" if index < 4 else "val"
+        for folder, name in (
+            ("mc+shenzhen", f"MCUCXR_{index:04d}_{label}.png"),
+            ("mc+shenzhen", f"CHNCXR_{index:04d}_{label}.png"),
+            ("da+db", f"{'p' if label else 'n'}{index}.png"),
+        ):
+            _write_image(root / "imgs" / "extra" / folder / split / name, rng, box)
     _write_image(root / "imgs" / "test" / "t0001.png", rng, None)
     lists["trainval"] = lists["train"] + lists["val"]
     (root / "lists").mkdir()
@@ -112,7 +122,7 @@ def make_fake_archive(target_dir: Path) -> Path:
             "\n".join(lines) + "\n", encoding="utf-8"
         )
         (root / "lists" / f"all_{name}.txt").write_text(
-            "\n".join([*lines, "extra/da/extra0001.png"]) + "\n", encoding="utf-8"
+            "\n".join([*lines, "extra/da+db/train/n9.png"]) + "\n", encoding="utf-8"
         )
     (root / "lists" / "all_test.txt").write_text("test/t0001.png\n", encoding="utf-8")
     (root / "README.md").write_text("Fake TBX11K copy for tests.\n", encoding="utf-8")
