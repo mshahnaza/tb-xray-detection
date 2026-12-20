@@ -16,6 +16,8 @@ weights/
 *.jpeg
 *.log
 .test-data/
-!results/figures/roc_curve.png
-!results/figures/confusion_matrix.png
-!results/figures/external_roc_curve.png
+!results/figures/*.png
+!results/first_model/figures/*.png
+results/**/missed_tb_gallery.png
+results/**/gradcam_*.png
+results/**/shortcut_views.png
