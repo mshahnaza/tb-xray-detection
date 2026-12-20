@@ -21,6 +21,7 @@ from src.download import prepare_dataset
 from src.evaluate import choose_sensitivity_threshold, evaluate_final_test
 from src.external import external_records, youden_threshold
 from src.gradcam import box_area_share, pointing_game_hit
+from src.shortcuts import cover_boxes, keep_frame, move_boxes
 from src.train import train_all
 
 
@@ -41,6 +42,7 @@ def config(tmp_path_factory: pytest.TempPathFactory) -> dict:
     settings["models"].update(pretrained=False, image_size=64)
     settings["training"].update(epochs=1, batch_size=8, num_workers=0)
     settings["evaluation"]["bootstrap_samples"] = 50
+    settings["shortcuts"].update(image_size=64, batch_size=8, epochs=1)
     settings["yolo"].update(
         weights="yolov8n.yaml", epochs=1, image_size=64, batch_size=8
     )
@@ -104,6 +106,21 @@ def test_pointing_game() -> None:
     assert box_area_share([[0, 0, 32, 64], [0, 0, 32, 32]], (64, 64)) == 0.5
 
 
+def test_image_edits() -> None:
+    pixels = np.arange(100, dtype=np.uint8).reshape(10, 10)
+    covered = cover_boxes(pixels, [[2, 3, 5, 6]])
+    changed = np.argwhere(covered != pixels)
+    assert changed.min(axis=0).tolist() == [3, 2]
+    assert changed.max(axis=0).tolist() == [5, 4]
+    framed = keep_frame(pixels, 0.1)
+    assert framed[1:9, 1:9].sum() == 0
+    assert (framed[0] == pixels[0]).all()
+    rng = np.random.default_rng(0)
+    x1, y1, x2, y2 = move_boxes([[0, 0, 6, 10]], (20, 10), rng)[0]
+    assert x1 >= 6 and x2 - x1 == 6
+    assert move_boxes([[0, 0, 10, 10]], (12, 12), rng) is None
+
+
 def test_dataset_rules(config: dict) -> None:
     root = prepare_dataset(config)
     split_files = discover_split_files(root)
@@ -155,6 +172,9 @@ def test_notebooks_in_order(config: dict) -> None:
     external = read_metrics(config, "external_metrics.json")
     assert external["Shenzhen"]["youden"]["confusion"].keys() == {"tn", "fp", "fn", "tp"}
     assert "Using the saved external predictions" in run_notebook("07_external_check.ipynb")
+
+    run_notebook("08_shortcut_check.ipynb")
+    assert set(read_metrics(config, "shortcut_views.json")) == {"full", "frame_only", "tiny"}
 
     app = importlib.import_module("app.app")
     image = Image.fromarray(np.full((200, 300, 3), 90, dtype=np.uint8))

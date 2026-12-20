@@ -73,6 +73,13 @@ evaluation:
 gradcam:
   gallery_examples: 6
 
+shortcuts:
+  image_size: 224
+  batch_size: 32
+  epochs: 3
+  frame_share: 0.1
+  tiny_size: 16
+
 yolo:
   weights: yolov8n.pt
   epochs: 25
