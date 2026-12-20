@@ -18,6 +18,7 @@ weights/
 .test-data/
 !results/figures/*.png
 !results/first_model/figures/*.png
+!results/second_model/figures/*.png
 results/**/missed_tb_gallery.png
 results/**/gradcam_*.png
 results/**/shortcut_views.png
