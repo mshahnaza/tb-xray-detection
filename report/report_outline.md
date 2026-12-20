@@ -24,11 +24,11 @@ Do not repeat paper values as project results.
 ## Data
 
 - TBX11K official README and license.
-- 11,200 archive images in the complete dataset.
-- Public train 6,600 and public val 1,800.
+- 11,200 images in the complete dataset, 8,400 of them with public labels.
+- Public train 6,600 and public val 1,800. Public val is used as the final test set.
 - Binary labels.
-- Exclusion of active-and-latent cases.
-- tb1199.png missing annotation.
+- 30 images with both active and latent TB excluded.
+- tb1199.png excluded because it has no annotation.
 - No closed test labels are used.
 
 ## Methods
@@ -41,8 +41,8 @@ Do not repeat paper values as project results.
 - ROC-AUC checkpoint selection.
 - Tuning threshold for at least 90 percent sensitivity.
 - Bootstrap confidence interval.
-- Grad-CAM pointing game.
-- Optional YOLO.
+- Grad-CAM pointing game, compared with the hit rate of a random point.
+- Optional YOLO, trained without horizontal flips.
 
 ## Results
 
@@ -51,11 +51,12 @@ Use tables and figures only after Colab results exist.
 - Tuning table for four model/balance combinations.
 - Final sensitivity and specificity table.
 - ROC plot with WHO point.
-- Confusion matrices.
+- Confusion matrix.
+- Specificity separately for healthy and for sick non-TB images.
 - Missed TB gallery.
 - Grad-CAM good and bad examples.
 - Pointing-game hit rate.
-- Optional YOLO mAP50.
+- Optional YOLO mAP50 and hit rate of the most confident box.
 
 ## Discussion and limitations
 
@@ -67,6 +68,7 @@ Use tables and figures only after Colab results exist.
 - Healthy and sick-but-non-TB groups may not represent clinical deployment.
 - The model is binary and cannot classify other lung disease.
 - Threshold selection tradeoff.
+- Only about 190 TB images in the final test, so sensitivity has a wide margin of error.
 
 ## Conclusion
 

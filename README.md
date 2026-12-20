@@ -1,99 +1,65 @@
 # Tuberculosis detection on chest X-rays
 
-This repository contains a Colab-oriented research project for binary tuberculosis triage using TBX11K. It includes classification, final held-out evaluation, Grad-CAM, optional YOLO lesion detection, and an educational Gradio demo.
+Final project for the course "AI and Deep Learning". The classifier separates TB from non-TB chest X-rays in the public TBX11K dataset. Grad-CAM shows where the model looks, and an optional YOLO detector draws lesion boxes.
 
-This project is not a medical diagnosis. It must not replace clinical assessment or confirmatory tuberculosis testing.
+Educational project, not a diagnosis. Confirmatory TB testing is always required.
 
-## Study setup
+## Questions
 
-- Primary binary target: active or latent TB versus healthy or sick-but-non-TB.
-- Official TBX11K train split: tuning split plus training split.
-- Official TBX11K val split: final held-out test split.
-- The official test split is not included and has no public labels.
-- Active and latent TB images from the official public splits are excluded before the binary experiment.
-- Images containing both active and latent TB are excluded as specified by the documented dataset issue.
-- Horizontal flips are not used because chest anatomy is not symmetric.
+1. Does the classifier reach the WHO minimum for a TB triage test: sensitivity of at least 90% with specificity of at least 70%?
+2. Do the Grad-CAM heatmaps point at the regions boxed by radiologists?
+3. Optional: how well does YOLO find the lesions (mAP50), compared with the heatmaps?
 
-## Local validation
+## Data rules
 
-PyTorch and torchvision are not bundled in this repository. Install dependencies:
+- TB means active or latent TB. Non-TB means healthy or sick with something else.
+- The official train split is divided into training (85%) and tuning (15%), stratified by label, seed 42.
+- The official val split is the final test set. It is used once, after all choices are made.
+- Excluded: `tb1199.png` (no annotation) and the 30 images that contain both active and latent TB. Images with only one TB type are kept.
+- No horizontal flips, because the chest is not symmetric.
+
+## Running in Google Colab
+
+Open each notebook in Colab: File, Open notebook, GitHub, `mshahnaza/tb-xray-detection`. Then Runtime, Run all.
+
+| Notebook | What it does | GPU |
+| --- | --- | --- |
+| 01_data_download_and_check | downloads the data to Drive and checks the counts | no |
+| 02_classification | trains 4 models and picks the best on the tuning split | T4, longest step |
+| 03_evaluation | final test: ROC, sensitivity, specificity, missed cases | T4 |
+| 04_gradcam | heatmaps and the pointing game | T4 |
+| 05_detection_yolo | optional lesion detector | T4, long |
+| 06_demo | Gradio app | optional |
+
+Every notebook can be started in a new session. It mounts Drive, pulls the code and extracts the images again if needed. After a disconnect, run all cells again: training continues from the last finished epoch.
+
+Results are written to `MyDrive/tb_data/project_outputs`, in the folders `checkpoints`, `metrics`, `figures`, `gradcam` and `yolo`.
+
+## Code
+
+- `configs/config.yaml`: all paths and settings
+- `src/download.py`: download and extraction
+- `src/dataset.py`: split lists, boxes, count check, exclusions, image loading
+- `src/model.py`: ResNet-18 and EfficientNet-B0
+- `src/train.py`: training, checkpoints, model choice
+- `src/evaluate.py`: threshold, metrics, plots
+- `src/gradcam.py`: heatmaps and the pointing game
+- `src/detection.py`: YOLO training and evaluation
+- `app/app.py`: the demo
+
+`requirements.txt` pins the full environment, using the versions installed in Colab on 17 December 2026. `requirements-colab.txt` lists only the packages that the notebooks add, so that the libraries already in Colab stay as they are.
+
+## Local test
 
 ```text
 python -m pip install -r requirements.txt
-python scripts/make_fake_dataset.py
-python -m pytest -q
+python -m pytest
 ```
 
-The fake dataset is stored only under `.test-data/` and is ignored by Git.
+The test creates a small fake dataset in a temporary folder and runs notebooks 01 to 05 and the demo on it, on the CPU.
 
-## Google Colab
+## Sources
 
-1. Open the notebooks in order from `notebooks/`.
-2. In Colab, select a T4 GPU runtime.
-3. Mount Google Drive when prompted.
-4. Paste the HTTPS GitHub URL of this repository.
-5. Run notebook 01 to download TBX11K into `MyDrive/tb_data` and verify README, lists, folder counts, annotation samples and documented counts.
-6. Run notebook 02 for training. It trains ResNet-18 and EfficientNet-B0 under weighted loss and weighted sampling. It saves checkpoints and tuning predictions to Drive.
-7. Run notebook 03 only once for the official val split.
-8. Run notebook 04 for Grad-CAM.
-9. Optionally set `yolo.enabled: true` and run notebook 05.
-
-The archive and all model outputs remain in Google Drive. No dataset or model weights are committed.
-
-## Configuration
-
-Edit `configs/config.yaml` for paths, seeds, split fraction, models, image size, training settings and target sensitivity.
-
-## Outputs
-
-- `project_outputs/checkpoints/`
-- `project_outputs/metrics/`
-- `project_outputs/figures/`
-- `project_outputs/gradcam/`
-- `project_outputs/yolo/`
-- `project_outputs/split_manifest.json`
-- `project_outputs/training_summary.json`
-- `project_outputs/official_val_metrics.json`
-
-## Citation
-
-- Liu, Yun, et al. "Rethinking Computer-Aided Tuberculosis Diagnosis." CVPR, 2020.
-- Liu, Yun, et al. "Revisiting Computer-Aided Tuberculosis Diagnosis." IEEE TPAMI, 2023. DOI: 10.1109/TPAMI.2023.3330825.
-- World Health Organization. "Consolidated Guidelines on Tuberculosis: Module 2: Screening." 2021.
-
-## Report outline
-
-### Introduction
-
-Describe the clinical motivation, triage role, Kyrgyzstan context, research questions and scope.
-
-### Related work
-
-Use verified papers only. Candidate anchors:
-
-- Lakhani and Sundaram, "Deep Learning at Chest Radiography: Automated Classification of Pulmonary Tuberculosis by Using Convolutional Neural Networks," Radiology, 2017, DOI 10.1148/radiol.2017162326.
-- Liu et al., CVPR TBX11K paper, 2020.
-- Liu et al., TPAMI TBX11K and SymFormer paper, 2023.
-- World Health Organization 2021 TB screening guidelines.
-
-Add only papers checked for the exact title and publication record before citation.
-
-### Data
-
-Document archive source, licensing, public split counts, missing annotation, excluded dual-category cases, and the final public val split used only at the end.
-
-### Methods
-
-Describe the binary label rule, tuning split, transfer learning, ResNet-18, EfficientNet-B0, augmentation, imbalance strategies, checkpoint selection, threshold selection and Grad-CAM.
-
-### Results
-
-Report each model and balancing strategy. Include tuning ROC-AUC, final ROC-AUC with bootstrap interval, sensitivity, specificity, confusion matrix, WHO threshold, pointing-game hit rate and optional YOLO mAP50.
-
-### Discussion and limitations
-
-Discuss single-source data, 512-pixel downsampling, no external validation, no Kyrgyzstan validation, retrospective public data, radiologist-box limitations and the fact that a TB-only model does not classify other lung diseases.
-
-### Conclusion
-
-Answer the three research questions exactly as supported by the results. Separate demonstrated performance from clinical usefulness.
+- Liu et al. Rethinking Computer-Aided Tuberculosis Diagnosis. CVPR 2020.
+- Liu et al. Revisiting Computer-Aided Tuberculosis Diagnosis. IEEE TPAMI. DOI 10.1109/TPAMI.2023.3330825.
+- Dataset: https://github.com/yun-liu/Tuberculosis, license CC BY 4.0.
