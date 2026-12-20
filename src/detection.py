@@ -3,132 +3,142 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import torch
 import yaml
 from PIL import Image
+from ultralytics import YOLO
 
 from src.dataset import ImageRecord
+from src.gradcam import point_in_boxes
+from src.train import save_json
 
 
-def _write_yolo_label(
-    output_path: Path,
-    image_path: Path,
-    boxes: list[dict[str, Any]],
-) -> None:
+def _yolo_label(image_path: Path, boxes: list[dict[str, Any]]) -> str:
     with Image.open(image_path) as image:
         width, height = image.size
-        lines = []
-        for box in boxes:
-            x1, y1, x2, y2 = box["xyxy"]
-            center_x = ((x1 + x2) / 2.0) / width
-            center_y = ((y1 + y2) / 2.0) / height
-            box_width = (x2 - x1) / width
-            box_height = (y2 - y1) / height
-            if box_width <= 0 or box_height <= 0:
-                raise ValueError(f"Invalid annotation box for {image_path}")
-            lines.append(
-                f"0 {center_x:.8f} {center_y:.8f} "
-                f"{box_width:.8f} {box_height:.8f}"
-            )
-    output_path.write_text("\n".join(lines), encoding="utf-8")
+    lines = []
+    for box in boxes:
+        x1, y1, x2, y2 = box["xyxy"]
+        lines.append(
+            f"0 {(x1 + x2) / 2 / width:.6f} {(y1 + y2) / 2 / height:.6f} "
+            f"{(x2 - x1) / width:.6f} {(y2 - y1) / height:.6f}"
+        )
+    return "\n".join(lines)
 
 
 def prepare_yolo_dataset(
-    training_records: list[ImageRecord],
-    tuning_records: list[ImageRecord],
+    splits: dict[str, list[ImageRecord]],
     annotations: dict[str, list[dict[str, Any]]],
-    work_dir: str | Path,
+    work_dir: Path,
 ) -> Path:
-    root = Path(work_dir)
-    for split in ("train", "val"):
-        (root / "images" / split).mkdir(parents=True, exist_ok=True)
-        (root / "labels" / split).mkdir(parents=True, exist_ok=True)
-    split_records = {"train": training_records, "val": tuning_records}
-    for split, records in split_records.items():
+    if work_dir.exists():
+        shutil.rmtree(work_dir)
+    for split, records in splits.items():
+        image_dir = work_dir / "images" / split
+        label_dir = work_dir / "labels" / split
+        image_dir.mkdir(parents=True)
+        label_dir.mkdir(parents=True)
         for record in records:
             image_path = Path(record.image_path)
             boxes = annotations.get(image_path.name.lower(), [])
             if record.label == 1 and not boxes:
                 continue
-            image_destination = root / "images" / split / image_path.name
-            label_destination = root / "labels" / split / f"{image_path.stem}.txt"
-            if image_destination.exists() or image_destination.is_symlink():
-                image_destination.unlink()
-            try:
-                image_destination.symlink_to(image_path)
-            except OSError:
-                shutil.copy2(image_path, image_destination)
-            _write_yolo_label(label_destination, image_path, boxes)
-    data_yaml = root / "data.yaml"
+            shutil.copyfile(image_path, image_dir / image_path.name)
+            (label_dir / f"{image_path.stem}.txt").write_text(
+                _yolo_label(image_path, boxes), encoding="utf-8"
+            )
+    data_yaml = work_dir / "data.yaml"
     data_yaml.write_text(
         yaml.safe_dump(
             {
-                "path": str(root.resolve()),
-                "train": "images/train",
-                "val": "images/val",
+                "path": work_dir.resolve().as_posix(),
+                **{split: f"images/{split}" for split in splits},
                 "names": {0: "tb_lesion"},
-            },
-            sort_keys=False,
+            }
         ),
         encoding="utf-8",
     )
     return data_yaml
 
 
-def train_yolo(
-    training_records: list[ImageRecord],
-    tuning_records: list[ImageRecord],
+def _training_finished(last_path: Path) -> bool:
+    # Ultralytics sets epoch to -1 in last.pt when training has finished.
+    return torch.load(last_path, map_location="cpu", weights_only=False)["epoch"] == -1
+
+
+def _top_box_hit_rate(
+    model: YOLO,
+    test_records: list[ImageRecord],
+    annotations: dict[str, list[dict[str, Any]]],
+    config: dict[str, Any],
+) -> float:
+    hits = []
+    for record in test_records:
+        name = Path(record.image_path).name.lower()
+        if record.label == 0 or name not in annotations:
+            continue
+        found = model.predict(
+            record.image_path,
+            imgsz=config["yolo"]["image_size"],
+            conf=config["yolo"]["confidence_threshold"],
+            verbose=False,
+        )[0].boxes
+        if len(found) == 0:
+            hits.append(False)
+            continue
+        x, y = found.xywh[found.conf.argmax()][:2].tolist()
+        hits.append(point_in_boxes(x, y, [box["xyxy"] for box in annotations[name]]))
+    return sum(hits) / len(hits)
+
+
+def run_yolo(
+    splits: dict[str, list[ImageRecord]],
     annotations: dict[str, list[dict[str, Any]]],
     config: dict[str, Any],
 ) -> dict[str, Any]:
-    if not config["yolo"]["enabled"]:
-        raise RuntimeError("YOLO is disabled in configs/config.yaml.")
-    from ultralytics import YOLO
+    metrics_path = Path(config["paths"]["metrics_dir"]) / "yolo_metrics.json"
+    if metrics_path.is_file():
+        print("Using the saved YOLO metrics.")
+        return json.loads(metrics_path.read_text(encoding="utf-8"))
 
-    work_dir = Path(config["paths"]["extraction_dir"]) / "yolo_work"
+    settings = config["yolo"]
     data_yaml = prepare_yolo_dataset(
-        training_records, tuning_records, annotations, work_dir
+        splits, annotations, Path(config["paths"]["extraction_dir"]) / "yolo_work"
     )
-    output_dir = Path(config["paths"]["yolo_dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
-    run_dir = output_dir / "tbx11k"
-    last_path = run_dir / "weights" / "last.pt"
-    if last_path.is_file():
-        model = YOLO(str(last_path))
-        model.train(resume=True)
-    else:
-        model = YOLO("yolov8n.pt")
-        model.train(
+    yolo_dir = Path(config["paths"]["yolo_dir"]).resolve()
+    weights_dir = yolo_dir / "tbx11k" / "weights"
+    last_path = weights_dir / "last.pt"
+    if not last_path.is_file():
+        YOLO(settings["weights"]).train(
             data=str(data_yaml),
-            epochs=config["yolo"]["epochs"],
-            imgsz=config["yolo"]["image_size"],
-            batch=config["yolo"]["batch_size"],
-            project=str(output_dir),
+            epochs=settings["epochs"],
+            imgsz=settings["image_size"],
+            batch=settings["batch_size"],
+            workers=config["training"]["num_workers"],
+            project=str(yolo_dir),
             name="tbx11k",
             exist_ok=True,
             seed=config["project"]["seed"],
-            device=0 if torch_cuda_available() else "cpu",
+            fliplr=0.0,
         )
-    best_path = run_dir / "weights" / "best.pt"
-    validation = YOLO(str(best_path)).val(
+    elif not _training_finished(last_path):
+        YOLO(str(last_path)).train(resume=True)
+
+    model = YOLO(str(weights_dir / "best.pt"))
+    validation = model.val(
         data=str(data_yaml),
-        split="val",
-        imgsz=config["yolo"]["image_size"],
-        device=0 if torch_cuda_available() else "cpu",
+        split="test",
+        imgsz=settings["image_size"],
+        workers=config["training"]["num_workers"],
+        project=str(yolo_dir),
+        name="final_test",
+        exist_ok=True,
     )
-    result = {
-        "best_checkpoint": str(best_path),
-        "tuning_map50": float(validation.box.map50),
-        "training_images": len(list((work_dir / "images" / "train").glob("*"))),
-        "tuning_images": len(list((work_dir / "images" / "val").glob("*"))),
-        "validation_split": "tuning",
+    metrics = {
+        "final_test_map50": float(validation.box.map50),
+        "top_box_hit_rate": _top_box_hit_rate(
+            model, splits["test"], annotations, config
+        ),
     }
-    (output_dir / "metrics.json").write_text(
-        json.dumps(result, indent=2), encoding="utf-8"
-    )
-    return result
-
-
-def torch_cuda_available() -> bool:
-    import torch
-
-    return torch.cuda.is_available()
+    save_json(metrics, metrics_path)
+    return metrics

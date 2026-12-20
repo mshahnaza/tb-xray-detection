@@ -3,96 +3,75 @@ from pathlib import Path
 
 import gradio as gr
 import numpy as np
-import torch
 from PIL import Image, ImageDraw
+from pytorch_grad_cam import GradCAM
 
-PROJECT_ROOT = Path(__file__).resolve().parents[1]
-if str(PROJECT_ROOT) not in sys.path:
-    sys.path.insert(0, str(PROJECT_ROOT))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.config import load_config
-from src.gradcam import _image_tensor, _save_overlay
-from src.model import build_model
-from src.train import choose_device
+from src.evaluate import tuning_threshold
+from src.gradcam import explain_image, image_transform, overlay_heatmap
+from src.train import choose_device, load_selected_model
 
-
-CONFIG = load_config()
-DEVICE = choose_device(CONFIG["training"]["device"])
-SELECTION_PATH = Path(CONFIG["paths"]["outputs_dir"]) / "selected_model.json"
-if not SELECTION_PATH.is_file():
-    raise FileNotFoundError("Run notebooks 01 and 02 before starting the demo.")
-import json
-
-SELECTION = json.loads(SELECTION_PATH.read_text(encoding="utf-8"))
-MODEL, TARGET_LAYER = build_model(SELECTION["model_name"], pretrained=False)
-CHECKPOINT = torch.load(
-    CONFIG["app"]["checkpoint_path"], map_location=DEVICE, weights_only=False
+DISCLAIMER = (
+    "Educational project, not a diagnosis. "
+    "Any positive or suspicious result needs confirmatory TB testing by a doctor."
 )
-MODEL.load_state_dict(CHECKPOINT["model_state"])
-MODEL.to(DEVICE)
-MODEL.eval()
-YOLO_PATH = Path(CONFIG["paths"]["yolo_best_model_path"])
-YOLO_MODEL = None
-if YOLO_PATH.is_file():
+
+config = load_config()
+device = choose_device()
+model, target_layer = load_selected_model(config, device)
+transform = image_transform(config)
+threshold = tuning_threshold(config)
+
+yolo_path = Path(config["paths"]["yolo_dir"]) / "tbx11k" / "weights" / "best.pt"
+detector = None
+if yolo_path.is_file():
     from ultralytics import YOLO
 
-    YOLO_MODEL = YOLO(str(YOLO_PATH))
+    detector = YOLO(str(yolo_path))
 
 
-def predict_xray(image_array: np.ndarray) -> tuple[str, np.ndarray, np.ndarray]:
-    from pytorch_grad_cam import GradCAM
-    from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
-
-    image = Image.fromarray(image_array.astype(np.uint8)).convert("RGB")
-    tensor = _image_tensor(image, CONFIG).to(DEVICE)
-    with torch.inference_mode():
-        probability = float(MODEL(tensor).softmax(dim=1)[0, 1].item())
-    with GradCAM(model=MODEL, target_layers=[TARGET_LAYER]) as cam:
-        heatmap = cam(
-            input_tensor=tensor,
-            targets=[ClassifierOutputTarget(1)],
-        )[0]
-    overlay_path = Path(CONFIG["paths"]["gradcam_dir"]) / "demo_overlay.png"
-    _save_overlay(image, heatmap, overlay_path)
-    overlay = np.asarray(Image.open(overlay_path).convert("RGB"))
-    boxed = image.copy()
-    details = (
-        f"Estimated TB probability: {probability:.3f}. "
-        "This is a research model output, not a diagnosis."
+def analyze_xray(
+    image: Image.Image | None,
+) -> tuple[str, np.ndarray | None, Image.Image | None]:
+    if image is None:
+        return "Upload a chest X-ray first.", None, None
+    with GradCAM(model=model, target_layers=[target_layer]) as cam:
+        probability, heatmap = explain_image(cam, image, transform, device)
+    side = "above" if probability >= threshold else "below"
+    text = (
+        f"Model score for TB: {probability:.3f}, "
+        f"{side} the screening threshold of {threshold:.3f}.\n"
     )
-    if YOLO_MODEL is not None:
-        predictions = YOLO_MODEL.predict(
-            source=np.asarray(image),
-            imgsz=CONFIG["yolo"]["image_size"],
-            conf=CONFIG["yolo"]["confidence_threshold"],
-            verbose=False,
-        )
-        draw = ImageDraw.Draw(boxed)
-        detected = 0
-        for box in predictions[0].boxes.xyxy.cpu().tolist():
-            draw.rectangle(box, outline="red", width=3)
-            detected += 1
-        details += f" YOLO lesion boxes: {detected}."
+    boxed = image.copy()
+    if detector is None:
+        text += "Lesion boxes are off: notebook 05 (YOLO) has not been run.\n"
     else:
-        details += " YOLO weights are unavailable; no lesion boxes are generated."
-    return details, overlay, np.asarray(boxed)
+        found = detector.predict(
+            image,
+            imgsz=config["yolo"]["image_size"],
+            conf=config["yolo"]["confidence_threshold"],
+            verbose=False,
+        )[0].boxes
+        draw = ImageDraw.Draw(boxed)
+        for box in found.xyxy.tolist():
+            draw.rectangle(box, outline="red", width=3)
+        text += f"Lesion boxes found: {len(found)}.\n"
+    return text + DISCLAIMER, overlay_heatmap(image, heatmap), boxed
 
 
 demo = gr.Interface(
-    fn=predict_xray,
-    inputs=gr.Image(type="numpy", label="Chest X-ray"),
+    fn=analyze_xray,
+    inputs=gr.Image(type="pil", image_mode="RGB", label="Chest X-ray"),
     outputs=[
-        gr.Textbox(label="Educational output"),
-        gr.Image(type="numpy", label="Grad-CAM heatmap"),
-        gr.Image(type="numpy", label="YOLO lesion boxes"),
+        gr.Textbox(label="Result", lines=3),
+        gr.Image(label="Grad-CAM heatmap"),
+        gr.Image(label="Lesion boxes"),
     ],
-    title="TB chest X-ray research demo",
-    description=(
-        "Educational project only. This model is not a diagnosis or a substitute "
-        "for clinical assessment. Confirmatory testing is required."
-    ),
+    title="TB triage on chest X-rays (student project)",
+    description=DISCLAIMER,
 )
-
 
 if __name__ == "__main__":
     demo.launch()
