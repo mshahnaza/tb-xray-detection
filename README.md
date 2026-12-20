@@ -12,7 +12,7 @@ Educational project, not a diagnosis. Confirmatory TB testing is always required
 
 ## Results of the first model
 
-These numbers belong to the first version of the training. Its metrics, plots and executed notebooks are in `results/first_model`. The second version is described below and has no results yet.
+These numbers belong to the first version of the training. Its metrics, plots and executed notebooks are in `results/first_model`. The later versions are described below.
 
 The selected model is EfficientNet-B0 with a weighted loss. The threshold (0.960) was chosen on the tuning split before the test.
 
@@ -37,6 +37,22 @@ Notebook 08 looks for the reason behind the gap between the two tests. In TBX11K
 
 These choices were made after the first test results were known, so the TBX11K test split is no longer a fresh test for the second model.
 
+EfficientNet-B0 was selected again, with a threshold of 0.681. Both models were compared on the same images, which were not used for training or tuning of the second model. The executed notebooks are in `results/second_model`.
+
+| Test images | First model, ROC-AUC | Second model, ROC-AUC | Sensitivity | Specificity | WHO minimum |
+| --- | --- | --- | --- | --- | --- |
+| Montgomery, 73 images | 0.595 | 0.890 (0.80 to 0.96) | 74.2% | 85.7% | no |
+| Shenzhen, 163 images | 0.405 | 0.959 (0.92 to 0.99) | 93.6% | 82.4% | yes |
+| DA and DB, 88 images | 0.622 | 0.912 (0.83 to 0.97) | 82.5% | 91.7% | no |
+
+Sensitivity and specificity are those of the second model. The ranges are 95% intervals. Montgomery is the only source the second model had never seen.
+
+## Third version
+
+A ResNet-50 that was already trained on chest X-rays (TorchXRayVision weights) is trained next to the two earlier models. Averages of the models are also compared. The best choice on the tuning images is kept, and it may still be the second model. There are no results yet.
+
+Montgomery was seen twice before this version, so it is a slightly weaker test than it was for the second model.
+
 ## Data rules
 
 - TB means active or latent TB. Non-TB means healthy or sick with something else.
@@ -52,12 +68,12 @@ Open each notebook in Colab: File, Open notebook, GitHub, `mshahnaza/tb-xray-det
 | Notebook | What it does | GPU |
 | --- | --- | --- |
 | 01_data_download_and_check | downloads the data to Drive and checks the counts | no |
-| 02_classification | trains ResNet-18 and EfficientNet-B0 and picks the better one on the tuning images | T4, longest step |
+| 02_classification | trains ResNet-18, EfficientNet-B0 and a ResNet-50 that already knows chest X-rays, then picks the best model or average on the tuning images | T4, longest step |
 | 03_evaluation | final test: ROC, sensitivity, specificity, missed cases | T4 |
 | 04_gradcam | heatmaps and the pointing game | T4 |
 | 05_detection_yolo | optional lesion detector | T4, long |
 | 06_demo | Gradio app | optional |
-| 07_external_check | compares the first and the new model on images from other sources | T4 |
+| 07_external_check | looks for duplicates between training and test images, then compares the first and the new model on images from other sources | T4 |
 | 08_shortcut_check | tests what the model really looks at | T4 |
 
 Every notebook can be started in a new session. It mounts Drive, pulls the code and extracts the images again if needed. After a disconnect, run all cells again: training continues from the last finished epoch.
@@ -69,9 +85,10 @@ The `results` folder of this repository holds the metrics and plots of the real 
 - `configs/config.yaml`: all paths and settings
 - `src/download.py`: download and extraction
 - `src/dataset.py`: split lists, boxes, count check, exclusions, image loading
-- `src/model.py`: ResNet-18 and EfficientNet-B0
+- `src/model.py`: ResNet-18, EfficientNet-B0, the chest X-ray ResNet-50 and model averaging
 - `src/train.py`: training, checkpoints, model choice
 - `src/evaluate.py`: threshold, metrics, plots
+- `src/duplicates.py`: search for the same picture in training and test images
 - `src/external.py`: check on the Montgomery, Shenzhen, DA and DB images
 - `src/shortcuts.py`: covered lesions, image frames and simple image properties
 - `src/gradcam.py`: heatmaps and the pointing game
@@ -94,5 +111,6 @@ The test creates a small fake dataset in a temporary folder and runs every noteb
 - Liu et al. Rethinking Computer-Aided Tuberculosis Diagnosis. CVPR 2020.
 - Liu et al. Revisiting Computer-Aided Tuberculosis Diagnosis. IEEE TPAMI. DOI 10.1109/TPAMI.2023.3330825.
 - Dataset: https://github.com/yun-liu/Tuberculosis, CC BY 4.0 according to the project description. The annotation files inside the archive name CC BY-NC-SA 2.0, so treat the images as non-commercial.
+- Cohen et al. TorchXRayVision: A library of chest X-ray datasets and models. arXiv 2111.00595. Pretrained ResNet-50: https://github.com/mlmed/torchxrayvision
 - Zech et al. Variable generalization performance of a deep learning model to detect pneumonia in chest radiographs. PLOS Medicine 2018. DOI 10.1371/journal.pmed.1002683.
 - DeGrave et al. AI for radiographic COVID-19 detection selects shortcuts over signal. Nature Machine Intelligence 2021. DOI 10.1038/s42256-021-00338-7.

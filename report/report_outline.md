@@ -18,6 +18,7 @@ Already verified sources:
 - Liu et al., 2023 TPAMI, SymFormer extension.
 - Lakhani and Sundaram, 2017 Radiology, deep learning TB classification.
 - WHO, 2021 screening guidelines.
+- Cohen et al., 2021 arXiv, TorchXRayVision pretrained models.
 - Zech et al., 2018 PLOS Medicine, pneumonia model tested across hospitals.
 - DeGrave et al., 2021 Nature Machine Intelligence, shortcuts in COVID-19 models.
 
@@ -38,6 +39,7 @@ Do not repeat paper values as project results.
 - Fixed 42 seed.
 - Stratified 15 percent tuning split from official train.
 - ResNet-18 and EfficientNet-B0.
+- Third version: ResNet-50 pretrained on chest X-rays, and averages of models.
 - Weighted cross-entropy and weighted sampler.
 - First model: rotation, brightness and contrast, threshold for 90 percent sensitivity on the tuning split.
 - Second model: added sources, stronger augmentation, threshold for 95 percent sensitivity in each tuning group.
@@ -57,6 +59,7 @@ Use tables and figures only after Colab results exist.
 - Specificity separately for healthy and for sick non-TB images.
 - Missed TB gallery.
 - First model on 576 images from other sources.
+- Duplicate search between training and test images.
 - First and second model on the same external test images, Montgomery as the main test.
 - Shortcut tests from notebook 08.
 - Grad-CAM good and bad examples.
