@@ -18,6 +18,8 @@ Already verified sources:
 - Liu et al., 2023 TPAMI, SymFormer extension.
 - Lakhani and Sundaram, 2017 Radiology, deep learning TB classification.
 - WHO, 2021 screening guidelines.
+- Zech et al., 2018 PLOS Medicine, pneumonia model tested across hospitals.
+- DeGrave et al., 2021 Nature Machine Intelligence, shortcuts in COVID-19 models.
 
 Do not repeat paper values as project results.
 
@@ -54,6 +56,8 @@ Use tables and figures only after Colab results exist.
 - Confusion matrix.
 - Specificity separately for healthy and for sick non-TB images.
 - Missed TB gallery.
+- Test on 576 images from other sources, separately for each source.
+- Shortcut tests from notebook 08.
 - Grad-CAM good and bad examples.
 - Pointing-game hit rate.
 - Optional YOLO mAP50 and hit rate of the most confident box.
@@ -61,7 +65,9 @@ Use tables and figures only after Colab results exist.
 ## Discussion and limitations
 
 - Generalization from public data is unknown.
-- No external or Kyrgyzstan validation.
+- The external test failed: discuss why the internal ROC-AUC is misleading.
+- The second threshold rule was added after the final test and is reported separately.
+- No Kyrgyzstan validation.
 - 512-pixel input.
 - Single data source.
 - Radiologist boxes are used as localization references.

@@ -10,6 +10,21 @@ Educational project, not a diagnosis. Confirmatory TB testing is always required
 2. Do the Grad-CAM heatmaps point at the regions boxed by radiologists?
 3. Optional: how well does YOLO find the lesions (mAP50), compared with the heatmaps?
 
+## Results
+
+The selected model is EfficientNet-B0 with a weighted loss. The threshold (0.960) was chosen on the tuning split before the test.
+
+| Test images | ROC-AUC | Sensitivity | Specificity |
+| --- | --- | --- | --- |
+| TBX11K final test, 1793 images | 0.9998 | 83.4% | 100% |
+| Other sources, 576 images | 0.517 | 33.5% | 65.1% |
+
+The WHO minimum was not reached. The model separates TB almost perfectly inside TBX11K and is close to guessing on images from Montgomery, Shenzhen, DA and DB. It must not be used on images from outside TBX11K. A second threshold rule, added after the final test, did not solve this: 85.3% sensitivity with 23.7% specificity on the other sources.
+
+The Grad-CAM peak falls inside a radiologist box in 19.7% of the TB images, against 9.6% expected for a random point. For the YOLO detector, mAP50 is 0.636 and the center of its most confident box is inside a radiologist box in 79.3% of the TB images.
+
+Notebook 08 looks for the reason behind the gap between the two tests.
+
 ## Data rules
 
 - TB means active or latent TB. Non-TB means healthy or sick with something else.
@@ -30,11 +45,12 @@ Open each notebook in Colab: File, Open notebook, GitHub, `mshahnaza/tb-xray-det
 | 04_gradcam | heatmaps and the pointing game | T4 |
 | 05_detection_yolo | optional lesion detector | T4, long |
 | 06_demo | Gradio app | optional |
-| 07_external_check | tests the finished model on images from other sources | optional |
+| 07_external_check | tests the finished model on images from other sources | T4 |
+| 08_shortcut_check | tests what the model really looks at | T4 |
 
 Every notebook can be started in a new session. It mounts Drive, pulls the code and extracts the images again if needed. After a disconnect, run all cells again: training continues from the last finished epoch.
 
-Results are written to `MyDrive/tb_data/project_outputs`, in the folders `checkpoints`, `metrics`, `figures`, `gradcam` and `yolo`.
+The `results` folder of this repository holds the metrics and plots of the real run. In Colab, results are written to `MyDrive/tb_data/project_outputs`, in the folders `checkpoints`, `metrics`, `figures`, `gradcam` and `yolo`.
 
 ## Code
 
@@ -45,6 +61,7 @@ Results are written to `MyDrive/tb_data/project_outputs`, in the folders `checkp
 - `src/train.py`: training, checkpoints, model choice
 - `src/evaluate.py`: threshold, metrics, plots
 - `src/external.py`: check on the Montgomery, Shenzhen, DA and DB images
+- `src/shortcuts.py`: covered lesions, image frames and simple image properties
 - `src/gradcam.py`: heatmaps and the pointing game
 - `src/detection.py`: YOLO training and evaluation
 - `app/app.py`: the demo
@@ -64,4 +81,6 @@ The test creates a small fake dataset in a temporary folder and runs every noteb
 
 - Liu et al. Rethinking Computer-Aided Tuberculosis Diagnosis. CVPR 2020.
 - Liu et al. Revisiting Computer-Aided Tuberculosis Diagnosis. IEEE TPAMI. DOI 10.1109/TPAMI.2023.3330825.
-- Dataset: https://github.com/yun-liu/Tuberculosis, license CC BY 4.0.
+- Dataset: https://github.com/yun-liu/Tuberculosis, CC BY 4.0 according to the project description. The annotation files inside the archive name CC BY-NC-SA 2.0, so treat the images as non-commercial.
+- Zech et al. Variable generalization performance of a deep learning model to detect pneumonia in chest radiographs. PLOS Medicine 2018. DOI 10.1371/journal.pmed.1002683.
+- DeGrave et al. AI for radiographic COVID-19 detection selects shortcuts over signal. Nature Machine Intelligence 2021. DOI 10.1038/s42256-021-00338-7.
