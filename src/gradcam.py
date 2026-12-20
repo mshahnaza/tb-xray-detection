@@ -1,147 +1,166 @@
 import csv
-import json
 from pathlib import Path
 from typing import Any
 
 import matplotlib
-
-matplotlib.use("Agg")
-
+import matplotlib.pyplot as plt
 import numpy as np
 import torch
+from matplotlib.patches import Rectangle
 from PIL import Image
+from pytorch_grad_cam import GradCAM
+from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 
-from src.dataset import ImageRecord, load_annotations
-from src.model import build_model
-from src.train import choose_device
+from src.dataset import ImageRecord, TBXrayDataset
+from src.evaluate import tuning_threshold
+from src.train import choose_device, load_selected_model, save_json
+
+
+def _resize_heatmap(heatmap: np.ndarray, image_size: tuple[int, int]) -> np.ndarray:
+    return np.asarray(
+        Image.fromarray(heatmap.astype(np.float32)).resize(
+            image_size, Image.Resampling.BILINEAR
+        )
+    )
+
+
+def point_in_boxes(x: float, y: float, boxes: list[list[float]]) -> bool:
+    return any(x1 <= x <= x2 and y1 <= y <= y2 for x1, y1, x2, y2 in boxes)
 
 
 def pointing_game_hit(
-    heatmap: np.ndarray,
-    boxes_xyxy: list[list[float]],
-    image_size: tuple[int, int],
+    heatmap: np.ndarray, boxes: list[list[float]], image_size: tuple[int, int]
 ) -> bool:
-    if not boxes_xyxy:
-        raise ValueError("At least one ground-truth box is required.")
+    resized = _resize_heatmap(heatmap, image_size)
+    y, x = np.unravel_index(np.argmax(resized), resized.shape)
+    return point_in_boxes(x, y, boxes)
+
+
+def box_area_share(boxes: list[list[float]], image_size: tuple[int, int]) -> float:
     width, height = image_size
-    resized = np.asarray(
-        Image.fromarray(heatmap.astype(np.float32)).resize(
-            (width, height), Image.Resampling.BILINEAR
-        )
-    )
-    y_peak, x_peak = np.unravel_index(np.argmax(resized), resized.shape)
-    return any(
-        x1 <= x_peak <= x2 and y1 <= y_peak <= y2
-        for x1, y1, x2, y2 in boxes_xyxy
-    )
+    mask = np.zeros((height, width), dtype=bool)
+    for x1, y1, x2, y2 in boxes:
+        mask[int(y1) : int(np.ceil(y2)), int(x1) : int(np.ceil(x2))] = True
+    return float(mask.mean())
 
 
-def _image_tensor(image: Image.Image, config: dict[str, Any]) -> torch.Tensor:
-    from torchvision import transforms
-
-    pipeline = transforms.Compose(
-        [
-            transforms.Resize(
-                (config["models"]["image_size"], config["models"]["image_size"])
-            ),
-            transforms.ToTensor(),
-            transforms.Normalize(
-                config["models"]["imagenet_mean"], config["models"]["imagenet_std"]
-            ),
-        ]
-    )
-    return pipeline(image.convert("RGB")).unsqueeze(0)
-
-
-def _save_overlay(
-    image: Image.Image, heatmap: np.ndarray, output_path: Path
-) -> None:
-    width, height = image.size
-    resized = np.asarray(
-        Image.fromarray(heatmap.astype(np.float32)).resize(
-            (width, height), Image.Resampling.BILINEAR
-        )
-    )
+def overlay_heatmap(image: Image.Image, heatmap: np.ndarray) -> np.ndarray:
     original = np.asarray(image.convert("RGB"), dtype=np.float32) / 255.0
-    colored = matplotlib.colormaps["jet"](resized)[..., :3]
-    blended = np.clip(0.55 * original + 0.45 * colored, 0.0, 1.0)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray((blended * 255).astype(np.uint8)).save(output_path)
+    colored = matplotlib.colormaps["jet"](_resize_heatmap(heatmap, image.size))[..., :3]
+    return ((0.55 * original + 0.45 * colored) * 255).astype(np.uint8)
+
+
+def explain_image(
+    cam: GradCAM, image: Image.Image, transform: Any, device: torch.device
+) -> tuple[float, np.ndarray]:
+    tensor = transform(image.convert("RGB")).unsqueeze(0).to(device)
+    heatmap = cam(input_tensor=tensor, targets=[ClassifierOutputTarget(1)])[0]
+    probability = float(cam.outputs.detach().softmax(dim=1)[0, 1])
+    return probability, heatmap
+
+
+def image_transform(config: dict[str, Any]) -> Any:
+    return TBXrayDataset(
+        [],
+        image_size=config["models"]["image_size"],
+        mean=config["models"]["imagenet_mean"],
+        std=config["models"]["imagenet_std"],
+    ).transform
+
+
+def _save_examples(
+    rows: list[dict[str, Any]],
+    annotations: dict[str, list[dict[str, Any]]],
+    title: str,
+    output_path: Path,
+) -> None:
+    figure, axes = plt.subplots(
+        2, len(rows), figsize=(3.6 * len(rows), 7.6), squeeze=False
+    )
+    for column, row in enumerate(rows):
+        with Image.open(row["image_path"]) as image:
+            axes[0, column].imshow(image.convert("L"), cmap="gray")
+        with Image.open(row["heatmap_path"]) as overlay:
+            axes[1, column].imshow(overlay.convert("RGB"))
+        for axis in axes[:, column]:
+            axis.axis("off")
+            for box in annotations[Path(row["image_path"]).name.lower()]:
+                x1, y1, x2, y2 = box["xyxy"]
+                axis.add_patch(
+                    Rectangle(
+                        (x1, y1), x2 - x1, y2 - y1, fill=False, edgecolor="lime", lw=2
+                    )
+                )
+        axes[0, column].set_title(
+            f"{Path(row['image_path']).name}\np(TB) = {row['probability']:.3f}"
+        )
+    figure.suptitle(title)
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=120)
+    plt.close(figure)
 
 
 def run_gradcam(
-    dataset_root: str | Path, records: list[ImageRecord], config: dict[str, Any]
+    test_records: list[ImageRecord],
+    annotations: dict[str, list[dict[str, Any]]],
+    config: dict[str, Any],
 ) -> dict[str, Any]:
-    from pytorch_grad_cam import GradCAM
-    from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
-
     output_dir = Path(config["paths"]["gradcam_dir"])
-    output_dir.mkdir(parents=True, exist_ok=True)
-    selection = json.loads(
-        (
-            Path(config["paths"]["outputs_dir"]) / "selected_model.json"
-        ).read_text(encoding="utf-8")
-    )
-    checkpoint_path = Path(config["paths"]["checkpoints_dir"]) / "best_model.pt"
-    device = choose_device(config["training"]["device"])
-    model, target_layer = build_model(selection["model_name"], pretrained=False)
-    checkpoint = torch.load(
-        checkpoint_path, map_location=device, weights_only=False
-    )
-    model.load_state_dict(checkpoint["model_state"])
-    model.to(device)
-    model.eval()
-    annotations = load_annotations(
-        dataset_root, config["data"]["annotation_category_ids"]
-    )
-    candidates = [
-        record
-        for record in records
-        if record.label == 1
-        and annotations.get(Path(record.image_path).name.lower())
-    ][: config["gradcam"]["max_images"]]
-    if not candidates:
-        raise ValueError("No annotated TB images are available for Grad-CAM.")
-    output_rows = []
-    hits = 0
+    device = choose_device()
+    model, target_layer = load_selected_model(config, device)
+    transform = image_transform(config)
+    threshold = tuning_threshold(config)
+    rows = []
     with GradCAM(model=model, target_layers=[target_layer]) as cam:
-        for index, record in enumerate(candidates):
-            image = Image.open(record.image_path).convert("RGB")
-            tensor = _image_tensor(image, config).to(device)
-            heatmap = cam(
-                input_tensor=tensor,
-                targets=[ClassifierOutputTarget(1)],
-            )[0]
-            image_boxes = [
-                box["xyxy"]
-                for box in annotations[Path(record.image_path).name.lower()]
-            ]
-            hit = pointing_game_hit(heatmap, image_boxes, image.size)
-            hits += int(hit)
-            overlay_path = output_dir / f"case_{index:04d}.png"
-            _save_overlay(image, heatmap, overlay_path)
-            output_rows.append(
+        for record in test_records:
+            name = Path(record.image_path).name
+            if record.label == 0 or name.lower() not in annotations:
+                continue
+            boxes = [box["xyxy"] for box in annotations[name.lower()]]
+            with Image.open(record.image_path) as file:
+                image = file.convert("RGB")
+            probability, heatmap = explain_image(cam, image, transform, device)
+            heatmap_path = output_dir / name
+            Image.fromarray(overlay_heatmap(image, heatmap)).save(heatmap_path)
+            rows.append(
                 {
                     "image_path": record.image_path,
-                    "heatmap_path": str(overlay_path),
-                    "pointing_game_hit": hit,
-                    "box_count": len(image_boxes),
+                    "heatmap_path": str(heatmap_path),
+                    "probability": probability,
+                    "detected_as_tb": probability >= threshold,
+                    "hit": pointing_game_hit(heatmap, boxes, image.size),
+                    "box_area_share": box_area_share(boxes, image.size),
                 }
             )
-    results = {
-        "evaluated_images": len(output_rows),
-        "pointing_game_hits": hits,
-        "pointing_game_hit_rate": hits / len(output_rows),
-        "warning": "A pointing-game hit is not proof of clinical explainability.",
-    }
     with (output_dir / "pointing_game_cases.csv").open(
         "w", newline="", encoding="utf-8"
     ) as file:
-        writer = csv.DictWriter(file, fieldnames=output_rows[0].keys())
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
         writer.writeheader()
-        writer.writerows(output_rows)
-    (output_dir / "pointing_game_summary.json").write_text(
-        json.dumps(results, indent=2), encoding="utf-8"
-    )
-    print(json.dumps(results, indent=2))
+        writer.writerows(rows)
+
+    detected = [row for row in rows if row["detected_as_tb"]]
+    results = {
+        "tb_images": len(rows),
+        "hit_rate": float(np.mean([row["hit"] for row in rows])),
+        "random_point_hit_rate": float(np.mean([row["box_area_share"] for row in rows])),
+        "detected_tb_images": len(detected),
+        "hit_rate_when_detected": float(np.mean([row["hit"] for row in detected]))
+        if detected
+        else None,
+    }
+    save_json(results, Path(config["paths"]["metrics_dir"]) / "pointing_game.json")
+
+    by_probability = sorted(rows, key=lambda row: row["probability"], reverse=True)
+    limit = config["gradcam"]["gallery_examples"]
+    for hit, label in ((True, "good"), (False, "bad")):
+        examples = [row for row in by_probability if row["hit"] == hit][:limit]
+        if examples:
+            place = "inside" if hit else "outside"
+            _save_examples(
+                examples,
+                annotations,
+                f"Heatmap peak {place} the radiologist boxes (green)",
+                Path(config["paths"]["figures_dir"]) / f"gradcam_{label}_examples.png",
+            )
     return results
