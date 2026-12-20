@@ -1,84 +1,152 @@
-import subprocess
+import importlib
+import json
+import os
 import sys
 from pathlib import Path
 
+import nbformat
 import numpy as np
 import pytest
+import yaml
+from nbclient import NotebookClient
+from PIL import Image
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import load_config
-from src.dataset import (
-    TBXrayDataset,
-    create_train_tuning_split,
-    read_split_list,
-    discover_split_files,
-)
-from src.evaluate import (
-    bootstrap_auc_interval,
-    choose_sensitivity_threshold,
-    classification_metrics,
-)
-from src.gradcam import pointing_game_hit
+from scripts.make_fake_dataset import make_fake_archive
+from src.config import DEFAULT_CONFIG_PATH
+from src.dataset import discover_split_files, load_annotations, make_public_records
+from src.download import prepare_dataset
+from src.evaluate import choose_sensitivity_threshold, evaluate_final_test
+from src.gradcam import box_area_share, pointing_game_hit
+from src.train import train_all
 
 
-@pytest.fixture(scope="session")
-def fake_dataset() -> Path:
-    root = PROJECT_ROOT / ".test-data" / "tbx11k"
-    if not root.exists():
-        subprocess.run(
-            [sys.executable, str(PROJECT_ROOT / "scripts" / "make_fake_dataset.py")],
-            check=True,
-        )
-    return root
-
-
-def test_split_and_dataset(fake_dataset: Path) -> None:
-    config = load_config()
-    split_files = discover_split_files(fake_dataset)
-    train_records = read_split_list(split_files["train"], fake_dataset, "train")
-    val_records = read_split_list(split_files["val"], fake_dataset, "val")
-    assert len(train_records) == 24
-    assert len(val_records) == 12
-    training, tuning = create_train_tuning_split(
-        train_records, tuning_fraction=0.15, seed=42
+@pytest.fixture(scope="module")
+def config(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    work_dir = tmp_path_factory.mktemp("tbx11k")
+    settings = yaml.safe_load(DEFAULT_CONFIG_PATH.read_text(encoding="utf-8"))
+    outputs = work_dir / "outputs"
+    settings["paths"].update(
+        archive_path=str(make_fake_archive(work_dir)),
+        extraction_dir=str(work_dir / "extracted"),
+        outputs_dir=str(outputs),
+        **{
+            f"{name}_dir": str(outputs / name)
+            for name in ("checkpoints", "metrics", "figures", "gradcam", "yolo")
+        },
     )
-    assert len(training) + len(tuning) == len(train_records)
-    assert len(training) >= len(tuning)
-    dataset = TBXrayDataset(
-        tuning,
-        image_size=64,
-        mean=config["models"]["imagenet_mean"],
-        std=config["models"]["imagenet_std"],
-        augment=True,
+    settings["models"].update(pretrained=False, image_size=64)
+    settings["training"].update(epochs=1, batch_size=8, num_workers=0)
+    settings["evaluation"]["bootstrap_samples"] = 50
+    settings["yolo"].update(
+        weights="yolov8n.yaml", epochs=1, image_size=64, batch_size=8
     )
-    tensor, label, path = dataset[0]
-    assert tensor.shape == (3, 64, 64)
-    assert label in (0, 1)
-    assert Path(path).is_file()
+    config_path = work_dir / "config.yaml"
+    config_path.write_text(yaml.safe_dump(settings), encoding="utf-8")
+    os.environ["TBX_CONFIG"] = str(config_path)
+    return settings
 
 
-def test_threshold_and_metrics() -> None:
-    labels = [0, 0, 0, 0, 1, 1, 1, 1]
-    probabilities = [0.05, 0.15, 0.25, 0.35, 0.55, 0.65, 0.75, 0.85]
-    threshold = choose_sensitivity_threshold(labels, probabilities, 0.90)
-    assert threshold <= 0.55
-    metrics = classification_metrics(
-        labels, probabilities, threshold,
-        bootstrap_samples=100, confidence_level=0.95, seed=42,
+def run_notebook(name: str) -> str:
+    notebook = nbformat.read(PROJECT_ROOT / "notebooks" / name, as_version=4)
+    notebook.cells = [
+        cell
+        for cell in notebook.cells
+        if "colab-setup" not in cell.metadata.get("tags", [])
+    ]
+    notebook.cells.insert(
+        0,
+        nbformat.v4.new_code_cell(
+            "import sys\nfrom pathlib import Path\n"
+            f"sys.path.insert(0, {str(PROJECT_ROOT)!r})"
+        ),
     )
-    assert 0.0 <= metrics["sensitivity"] <= 1.0
-    assert 0.0 <= metrics["specificity"] <= 1.0
-    assert 0.0 <= metrics["roc_auc"] <= 1.0
-    ci_low, ci_high = bootstrap_auc_interval(
-        labels, probabilities, 100, 0.95, 42
+    NotebookClient(
+        notebook,
+        timeout=900,
+        kernel_name="python3",
+        resources={"metadata": {"path": str(PROJECT_ROOT)}},
+    ).execute()
+    return "".join(
+        output.get("text", "")
+        for cell in notebook.cells
+        if cell.cell_type == "code"
+        for output in cell.outputs
     )
-    assert 0.0 <= ci_low <= ci_high <= 1.0
+
+
+def read_metrics(config: dict, name: str) -> dict:
+    path = Path(config["paths"]["metrics_dir"]) / name
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_threshold_reaches_target_sensitivity() -> None:
+    labels = [0] * 5 + [1] * 10
+    scores = [0.1, 0.2, 0.3, 0.4, 0.95] + [index / 10 for index in range(1, 11)]
+    threshold = choose_sensitivity_threshold(labels, scores, 0.90)
+    assert threshold == 0.2
+    assert choose_sensitivity_threshold(labels, scores, 1.0) == 0.1
 
 
 def test_pointing_game() -> None:
     heatmap = np.zeros((64, 64), dtype=np.float32)
-    heatmap[20, 20] = 1.0
-    assert pointing_game_hit(heatmap, [[10, 10, 30, 30]], (64, 64))
-    assert not pointing_game_hit(heatmap, [[40, 40, 60, 60]], (64, 64))
+    heatmap[20, 40] = 1.0
+    assert pointing_game_hit(heatmap, [[35, 15, 45, 25]], (64, 64))
+    assert not pointing_game_hit(heatmap, [[15, 35, 25, 45]], (64, 64))
+    assert box_area_share([[0, 0, 32, 64], [0, 0, 32, 32]], (64, 64)) == 0.5
+
+
+def test_dataset_rules(config: dict) -> None:
+    root = prepare_dataset(config)
+    split_files = discover_split_files(root)
+    assert split_files["train"].name == "TBX11K_train.txt"
+    assert split_files["val"].name == "TBX11K_val.txt"
+    train, test, _, excluded = make_public_records(root, config)
+    assert {Path(item["image_path"]).name: item["reason"] for item in excluded} == {
+        "tb1186.png": "active and latent TB",
+        "tb1199.png": "no annotation",
+        "tb1200.png": "active and latent TB",
+    }
+    assert (len(train), len(test)) == (36, 19)
+    annotations = load_annotations(root, config["data"]["annotation_category_ids"])
+    assert len(annotations["tb1188.png"]) == 1
+
+
+def test_notebooks_in_order(config: dict) -> None:
+    output = run_notebook("01_data_download_and_check.ipynb")
+    assert "COUNT CHECK" in output
+
+    run_notebook("02_classification.ipynb")
+    assert len(read_metrics(config, "training_summary.json")["runs"]) == 4
+    assert "1 epochs already done" in run_notebook("02_classification.ipynb")
+
+    run_notebook("03_evaluation.ipynb")
+    first = read_metrics(config, "final_test_metrics.json")
+    assert "Using the saved final test predictions" in run_notebook("03_evaluation.ipynb")
+    assert read_metrics(config, "final_test_metrics.json") == first
+    with pytest.raises(RuntimeError, match="already started"):
+        train_all(prepare_dataset(config), config)
+
+    predictions = Path(config["paths"]["metrics_dir"]) / "final_test_predictions.csv"
+    predictions.unlink()
+    _, test_records, _, _ = make_public_records(prepare_dataset(config), config)
+    assert evaluate_final_test(test_records, config)["confusion"] == first["confusion"]
+
+    run_notebook("04_gradcam.ipynb")
+    assert read_metrics(config, "pointing_game.json")["tb_images"] == 7
+
+    run_notebook("05_detection_yolo.ipynb")
+    (Path(config["paths"]["metrics_dir"]) / "yolo_metrics.json").unlink()
+    run_notebook("05_detection_yolo.ipynb")
+    assert 0.0 <= read_metrics(config, "yolo_metrics.json")["final_test_map50"] <= 1.0
+
+    app = importlib.import_module("app.app")
+    image = Image.fromarray(np.full((200, 300, 3), 90, dtype=np.uint8))
+    text, overlay, boxed = app.analyze_xray(image)
+    assert "not a diagnosis" in text
+    assert overlay.shape == (200, 300, 3)
+    assert boxed.size == (300, 200)
+    app.demo.launch(prevent_thread_lock=True, share=False)
+    app.demo.close()
