@@ -44,6 +44,7 @@ def find_dataset_root(extraction_dir: str | Path) -> Path:
         path
         for path in [extraction, *extraction.rglob("*")]
         if path.is_dir()
+        and "__MACOSX" not in path.parts
         and all((path / "imgs" / name).is_dir() for name in CLASS_LABELS)
         and (path / "annotations").is_dir()
     ]
@@ -83,9 +84,13 @@ def discover_split_files(
         candidates = [
             path
             for path in all_files
-            if split in path.stem.lower()
-            or (split == "val" and "valid" in path.stem.lower())
+            if split in re.split(r"[^a-z0-9]+", path.stem.lower())
         ]
+        # The archive also ships all_*.txt lists that mix in other TB datasets.
+        tbx11k_only = [
+            path for path in candidates if path.stem.lower().startswith("tbx11k")
+        ]
+        candidates = tbx11k_only or candidates
         if len(candidates) != 1:
             names = [str(path.relative_to(root)) for path in candidates]
             raise ValueError(
@@ -224,13 +229,14 @@ def load_annotations(
                     "source": "coco",
                 }
             )
+    coco_names = set(boxes)
     for path in sorted(root.rglob("*.xml")):
         try:
             tree = ET.parse(path)
         except ET.ParseError:
             continue
         filename = tree.findtext("filename")
-        if not filename:
+        if not filename or Path(filename).name.lower() in coco_names:
             continue
         for obj in tree.findall(".//object"):
             kind = _category_type(None, obj.findtext("name", ""), category_ids)
@@ -259,203 +265,144 @@ def load_annotations(
     return dict(boxes)
 
 
-def inspect_dataset(
-    dataset_root: str | Path,
-    config: dict[str, Any],
-    print_details: bool = True,
-) -> dict[str, Any]:
+def print_dataset_overview(dataset_dir: str | Path, sample_lines: int = 5) -> None:
+    root = Path(dataset_dir)
+    print("Folder tree (number of files directly inside each folder):")
+    for path in [root, *sorted(item for item in root.rglob("*") if item.is_dir())]:
+        file_count = sum(1 for item in path.iterdir() if item.is_file())
+        print(f"  {path.relative_to(root).as_posix()}/ ({file_count} files)")
+    print("List files:")
+    for path in sorted([*root.rglob("*.txt"), *root.rglob("*.csv")]):
+        lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+        print(f"  {path.relative_to(root).as_posix()}: {len(lines)} lines")
+        for line in lines[:sample_lines]:
+            print(f"    {line[:200]}")
+    print("Annotation samples:")
+    for pattern in ("*.json", "*.xml"):
+        for path in sorted(root.rglob(pattern))[:2]:
+            print(f"  {path.relative_to(root).as_posix()}:")
+            print(_annotation_sample(path))
+
+
+def _annotation_sample(path: Path) -> str:
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix.lower() == ".xml":
+        return text[:800]
+    payload = json.loads(text)
+    if not isinstance(payload, dict):
+        return text[:800]
+    sample = {
+        key: value[:2] if isinstance(value, list) else value
+        for key, value in payload.items()
+    }
+    return json.dumps(sample, indent=2)[:1500]
+
+
+def _class_counts(records: list[ImageRecord]) -> dict[str, int]:
+    counts = Counter(Path(record.image_path).parent.name.lower() for record in records)
+    return {name: counts.get(name, 0) for name in CLASS_LABELS}
+
+
+def _box_types(
+    record: ImageRecord, annotations: dict[str, list[dict[str, Any]]]
+) -> set[int]:
+    name = Path(record.image_path).name.lower()
+    return {box["category_id"] for box in annotations.get(name, [])}
+
+
+def _read_public_splits(
+    dataset_root: str | Path, config: dict[str, Any]
+) -> tuple[dict[str, Path], list[ImageRecord], list[ImageRecord]]:
     root = Path(dataset_root)
-    if not root.is_dir():
-        raise FileNotFoundError(f"Dataset root is not a directory: {root}")
     split_files = discover_split_files(
-        root,
-        config["data"].get("train_list"),
-        config["data"].get("val_list"),
+        root, config["data"]["train_list"], config["data"]["val_list"]
     )
     train_records = read_split_list(split_files["train"], root, "train")
     val_records = read_split_list(split_files["val"], root, "val")
-    category_ids = config["data"]["annotation_category_ids"]
-    annotations = load_annotations(root, category_ids)
-    image_files = find_image_files(root)
-
-    def class_counts(records: list[ImageRecord]) -> dict[str, int]:
-        counts = Counter(
-            Path(record.image_path).parent.name.lower() for record in records
-        )
-        return {name: counts.get(name, 0) for name in CLASS_LABELS}
-
-    all_public = train_records + val_records
-    public_names = {Path(record.image_path).name.lower() for record in all_public}
-    tb_records = [
-        record for record in all_public if record.label == 1
-    ]
-    type_counts = Counter()
-    for record in tb_records:
-        name = Path(record.image_path).name.lower()
-        kinds = {box["category_id"] for box in annotations.get(name, [])}
-        if kinds == {1}:
-            type_counts[f"{record.split}_active_only"] += 1
-        elif kinds == {2}:
-            type_counts[f"{record.split}_latent_only"] += 1
-        elif kinds == {1, 2}:
-            type_counts[f"{record.split}_active_and_latent"] += 1
-        else:
-            type_counts[f"{record.split}_unannotated_or_uncertain"] += 1
-    dual_names = {
-        name
-        for name in public_names
-        if {box["category_id"] for box in annotations.get(name, [])} == {1, 2}
+    overlap = {record.image_path for record in train_records} & {
+        record.image_path for record in val_records
     }
-    known_name = config["data"]["expected"]["known_unannotated_filename"].lower()
-    known_images = [path for path in image_files if path.name.lower() == known_name]
-    archive_counts = count_image_folders(root)
-    observed = {
-        "archive_counts": archive_counts,
-        "train_counts": class_counts(train_records),
-        "val_counts": class_counts(val_records),
-        "public_counts": class_counts(all_public),
-        "train_total": len(train_records),
-        "val_total": len(val_records),
-        "public_tb_types": dict(type_counts),
-        "public_images_with_both_tb_types": len(dual_names),
-        "known_unannotated_images_found": len(known_images),
-        "known_unannotated_has_boxes": any(
-            path.name.lower() in annotations for path in known_images
-        ),
-        "image_file_count": len(image_files),
-        "split_files": {
-            key: str(value.relative_to(root)) for key, value in split_files.items()
-        },
-        "annotation_image_count": len(annotations),
-        "annotation_box_counts": dict(
-            Counter(
-                f"category_{box['category_id']}"
-                for entries in annotations.values()
-                for box in entries
-            )
-        ),
-    }
-    mismatches: list[str] = []
+    if overlap:
+        raise ValueError(f"{len(overlap)} images are in both the train and val lists.")
+    return split_files, train_records, val_records
+
+
+def inspect_dataset(dataset_root: str | Path, config: dict[str, Any]) -> dict[str, Any]:
+    root = Path(dataset_root)
+    split_files, train_records, val_records = _read_public_splits(root, config)
+    annotations = load_annotations(root, config["data"]["annotation_category_ids"])
     expected = config["data"]["expected"]
-    for key, value in expected["archive_images"].items():
-        if archive_counts[key] != value:
-            mismatches.append(
-                f"archive {key}: expected {value}, observed {archive_counts[key]}"
-            )
-    for split in ("train", "val"):
-        expected_counts = expected[f"public_{split}"]
-        actual_counts = observed[f"{split}_counts"]
-        for key, value in expected_counts.items():
-            if actual_counts[key] != value:
-                mismatches.append(
-                    f"{split} {key}: expected {value}, observed {actual_counts[key]}"
-                )
-    for key, value in expected["public_total"].items():
-        if observed["public_counts"][key] != value:
-            mismatches.append(
-                f"public {key}: expected {value}, observed {observed['public_counts'][key]}"
-            )
-    if observed["train_total"] != sum(expected["public_train"].values()):
-        mismatches.append(
-            f"train total: expected {sum(expected['public_train'].values())}, "
-            f"observed {observed['train_total']}"
-        )
-    if observed["val_total"] != sum(expected["public_val"].values()):
-        mismatches.append(
-            f"val total: expected {sum(expected['public_val'].values())}, "
-            f"observed {observed['val_total']}"
-        )
-    for key, value in expected["public_tb_types"].items():
-        if type_counts[key] != value:
-            mismatches.append(
-                f"{key}: expected {value}, observed {type_counts[key]}"
-            )
-    if observed["public_images_with_both_tb_types"] != expected[
-        "public_images_with_both_tb_types"
-    ]:
-        mismatches.append(
-            "public active-and-latent image count: expected "
-            f"{expected['public_images_with_both_tb_types']}, observed "
-            f"{observed['public_images_with_both_tb_types']}"
-        )
-    if len(known_images) != 1 or observed["known_unannotated_has_boxes"]:
-        mismatches.append(
-            f"Known unannotated image check failed for {known_name}: "
-            f"found {len(known_images)}, has_boxes="
-            f"{observed['known_unannotated_has_boxes']}"
-        )
-    observed["mismatches"] = mismatches
 
-    if print_details:
-        print(f"Dataset root: {root}")
-        print("Directory tree:")
-        for path in sorted(root.rglob("*")):
-            if path.is_dir():
-                print(f"  {path.relative_to(root).as_posix()}/")
-        print("Split-list files:")
-        for path in sorted(
-            item
-            for item in root.rglob("*")
-            if item.is_file() and item.suffix.lower() in {".txt", ".csv"}
-        ):
-            print(f"  {path.relative_to(root).as_posix()}")
-        for split, path in split_files.items():
-            print(f"{split} list sample from {path.relative_to(root)}:")
-            print("\n".join(path.read_text(encoding="utf-8-sig").splitlines()[:5]))
-        annotation_paths = sorted(root.rglob("*.json")) + sorted(root.rglob("*.xml"))
-        print("Annotation samples:")
-        for path in annotation_paths[:3]:
-            content = path.read_text(encoding="utf-8", errors="replace")
-            print(f"  {path.relative_to(root)}: {content[:500]}")
-        print("Observed counts:")
-        print(json.dumps(observed, indent=2, sort_keys=True))
-        if mismatches:
-            print("COUNT CHECK: MISMATCH")
-            for mismatch in mismatches:
-                print(f"  - {mismatch}")
-        else:
-            print("COUNT CHECK: all documented counts match")
+    type_counts: Counter[str] = Counter()
+    for record in train_records + val_records:
+        if record.label == 1:
+            kinds = _box_types(record, annotations)
+            name = {
+                frozenset({1}): "active_only",
+                frozenset({2}): "latent_only",
+                frozenset({1, 2}): "active_and_latent",
+                frozenset(): "without_boxes",
+            }[frozenset(kinds)]
+            type_counts[f"{record.split}_{name}"] += 1
+
+    observed = {
+        "folder_images": count_image_folders(root),
+        "train": _class_counts(train_records),
+        "val": _class_counts(val_records),
+        "tb_types": {
+            key: type_counts[key] for key in sorted({*expected["tb_types"], *type_counts})
+        },
+    }
+    print("Split lists used:")
+    for split, path in split_files.items():
+        print(f"  {split}: {path.relative_to(root).as_posix()}")
+    mismatches = []
+    for group, values in observed.items():
+        for key, value in values.items():
+            documented = expected[group].get(key, 0)
+            status = "OK" if value == documented else "MISMATCH"
+            print(f"  {status:8} {group}/{key}: documented {documented}, found {value}")
+            if value != documented:
+                mismatches.append(f"{group}/{key}")
     if mismatches:
-        raise RuntimeError(
-            "TBX11K verification failed. Review the counts and list files before "
-            "training; see the mismatch messages above."
+        print(
+            f"COUNT CHECK: {len(mismatches)} values differ from the documentation. "
+            "Review them before training."
         )
-    return observed
+    else:
+        print("COUNT CHECK: all documented counts match.")
+    return {**observed, "mismatches": mismatches}
 
 
 def make_public_records(
     dataset_root: str | Path, config: dict[str, Any]
-) -> tuple[list[ImageRecord], list[ImageRecord], dict[str, list[dict[str, Any]]]]:
-    root = Path(dataset_root)
-    split_files = discover_split_files(
-        root,
-        config["data"].get("train_list"),
-        config["data"].get("val_list"),
-    )
-    train_records = read_split_list(split_files["train"], root, "train")
-    val_records = read_split_list(split_files["val"], root, "val")
+) -> tuple[
+    list[ImageRecord],
+    list[ImageRecord],
+    dict[str, list[dict[str, Any]]],
+    list[dict[str, str]],
+]:
+    _, train_records, val_records = _read_public_splits(dataset_root, config)
     annotations = load_annotations(
-        root, config["data"]["annotation_category_ids"]
+        dataset_root, config["data"]["annotation_category_ids"]
     )
-    dual_names = {
-        Path(record.image_path).name.lower()
-        for record in train_records + val_records
-        if record.label == 1
-        and {box["category_id"] for box in annotations.get(
-            Path(record.image_path).name.lower(), []
-        )} == {1, 2}
-    }
-    train_records = [
-        record
-        for record in train_records
-        if Path(record.image_path).name.lower() not in dual_names
-    ]
-    val_records = [
-        record
-        for record in val_records
-        if Path(record.image_path).name.lower() not in dual_names
-    ]
-    return train_records, val_records, annotations
+    if not annotations:
+        raise ValueError(f"No TB boxes were read from the annotations in {dataset_root}.")
+    unannotated = config["data"]["known_unannotated_filename"].lower()
+    excluded = []
+    kept: dict[str, list[ImageRecord]] = {"train": [], "val": []}
+    for record in train_records + val_records:
+        if Path(record.image_path).name.lower() == unannotated:
+            reason = "no annotation"
+        elif _box_types(record, annotations) == {1, 2}:
+            reason = "active and latent TB"
+        else:
+            kept[record.split].append(record)
+            continue
+        excluded.append(
+            {"image_path": record.image_path, "split": record.split, "reason": reason}
+        )
+    return kept["train"], kept["val"], annotations, excluded
 
 
 def create_train_tuning_split(
@@ -505,7 +452,3 @@ class TBXrayDataset(Dataset):
 
 def records_to_dicts(records: list[ImageRecord]) -> list[dict[str, Any]]:
     return [asdict(record) for record in records]
-
-
-def records_from_dicts(records: list[dict[str, Any]]) -> list[ImageRecord]:
-    return [ImageRecord(**record) for record in records]

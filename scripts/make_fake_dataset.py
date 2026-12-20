@@ -1,72 +1,130 @@
+import argparse
 import json
-import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+SPLIT_COUNTS = {
+    "train": {"health": 12, "sick": 12, "tb": 14},
+    "val": {"health": 6, "sick": 6, "tb": 8},
+}
+CATEGORIES = [
+    {"id": 1, "name": "ActiveTuberculosis"},
+    {"id": 2, "name": "ObsoletePulmonaryTuberculosis"},
+    {"id": 3, "name": "PulmonaryTuberculosis"},
+]
+IMAGE_SIZE = 96
 
 
-def main() -> None:
-    root = Path(__file__).resolve().parents[1] / ".test-data" / "tbx11k"
-    if root.exists():
-        raise RuntimeError(f"Refusing to overwrite existing fake dataset: {root}")
-    np.random.seed(42)
-    records = []
-    coco_images = []
-    coco_annotations = []
-    coco_categories = [
-        {"id": 1, "name": "ActiveTuberculosis"},
-        {"id": 2, "name": "ObsoletePulmonaryTuberculosis"},
-    ]
-    image_id = 1
-    annotation_id = 1
+def _write_image(path: Path, rng: np.random.Generator, box: list[int] | None) -> None:
+    pixels = rng.integers(40, 120, (IMAGE_SIZE, IMAGE_SIZE), dtype=np.uint8)
+    if box:
+        x, y, width, height = box
+        pixels[y : y + height, x : x + width] += 120
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.fromarray(pixels).save(path)
 
-    for split_name, split_size in (("train", 24), ("val", 12)):
-        split_names = []
-        for index in range(split_size):
-            label_name = "tb" if index % 4 == 0 else (
-                "health" if index % 2 == 0 else "sick"
-            )
-            folder = root / "imgs" / label_name
-            folder.mkdir(parents=True, exist_ok=True)
-            filename = f"{split_name}_{index:03d}_{label_name}.png"
-            pixels = np.random.randint(0, 256, (64, 64, 3), dtype=np.uint8)
-            Image.fromarray(pixels).save(folder / filename)
-            split_names.append(f"imgs/{label_name}/{filename}")
-            coco_images.append(
-                {"id": image_id, "file_name": f"imgs/{label_name}/{filename}",
-                 "width": 64, "height": 64}
-            )
-            if label_name == "tb":
-                coco_annotations.append(
-                    {"id": annotation_id, "image_id": image_id,
-                     "category_id": 1, "bbox": [12.0, 10.0, 20.0, 18.0],
-                     "area": 360.0, "iscrowed": 0}
-                )
-                annotation_id += 1
-            image_id += 1
-        (root / f"{split_name}.txt").write_text(
-            "\n".join(split_names) + "\n", encoding="utf-8"
-        )
-        records.extend(split_names)
 
-    annotations_dir = root / "annotations"
-    annotations_dir.mkdir(parents=True, exist_ok=True)
-    (annotations_dir / "fake_coco.json").write_text(
-        json.dumps(
-            {
-                "images": coco_images,
-                "annotations": coco_annotations,
-                "categories": coco_categories,
-            },
-            indent=2,
-        ),
+def _write_xml(path: Path, filename: str, objects: list[tuple[str, list[int]]]) -> None:
+    entries = "".join(
+        f"<object><name>{name}</name><bndbox><xmin>{x}</xmin><ymin>{y}</ymin>"
+        f"<xmax>{x + width}</xmax><ymax>{y + height}</ymax></bndbox></object>"
+        for name, (x, y, width, height) in objects
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"<annotation><filename>{filename}</filename>{entries}</annotation>",
         encoding="utf-8",
     )
-    print(root)
+
+
+def make_fake_archive(target_dir: Path) -> Path:
+    rng = np.random.default_rng(42)
+    root = target_dir / "source" / "TBX11K"
+    names = {name["id"]: name["name"] for name in CATEGORIES}
+    tb_number = 1185
+    lists: dict[str, list[str]] = {}
+    for split, counts in SPLIT_COUNTS.items():
+        images, annotations, lines = [], [], []
+        for class_name, count in counts.items():
+            for index in range(count):
+                if class_name == "tb":
+                    tb_number += 1
+                    stem = f"tb{tb_number:04d}"
+                else:
+                    stem = f"{class_name[0]}{split}{index:04d}"
+                filename = f"{class_name}/{stem}.png"
+                boxes = []
+                if class_name == "tb" and stem != "tb1199":
+                    for category in {0: [1, 2], 1: [2]}.get(index, [1]):
+                        x, y = (int(value) for value in rng.integers(5, 55, 2))
+                        boxes.append((category, [x, y, 30, 30]))
+                _write_image(root / "imgs" / filename, rng, boxes[0][1] if boxes else None)
+                lines.append(filename)
+                image_id = len(images) + 1
+                images.append(
+                    {
+                        "id": image_id,
+                        "file_name": filename,
+                        "width": IMAGE_SIZE,
+                        "height": IMAGE_SIZE,
+                    }
+                )
+                for category, box in boxes:
+                    annotations.append(
+                        {
+                            "id": len(annotations) + 1,
+                            "image_id": image_id,
+                            "category_id": category,
+                            "bbox": box,
+                            "area": box[2] * box[3],
+                            "iscrowd": 0,
+                        }
+                    )
+                if boxes:
+                    _write_xml(
+                        root / "annotations" / "xml" / f"{stem}.xml",
+                        filename,
+                        [(names[category], box) for category, box in boxes],
+                    )
+        lists[split] = lines
+        json_path = root / "annotations" / "json" / f"TBX11K_{split}.json"
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        json_path.write_text(
+            json.dumps(
+                {
+                    "images": images,
+                    "annotations": annotations,
+                    "categories": CATEGORIES,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    _write_image(root / "imgs" / "extra" / "da" / "extra0001.png", rng, None)
+    _write_image(root / "imgs" / "test" / "t0001.png", rng, None)
+    lists["trainval"] = lists["train"] + lists["val"]
+    (root / "lists").mkdir()
+    for name, lines in lists.items():
+        (root / "lists" / f"TBX11K_{name}.txt").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8"
+        )
+        (root / "lists" / f"all_{name}.txt").write_text(
+            "\n".join([*lines, "extra/da/extra0001.png"]) + "\n", encoding="utf-8"
+        )
+    (root / "lists" / "all_test.txt").write_text("test/t0001.png\n", encoding="utf-8")
+    (root / "README.md").write_text("Fake TBX11K copy for tests.\n", encoding="utf-8")
+
+    archive_path = target_dir / "TBX11K.zip"
+    with zipfile.ZipFile(archive_path, "w") as archive:
+        for path in sorted(root.rglob("*")):
+            archive.write(path, path.relative_to(root.parent))
+    return archive_path
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("target_dir", type=Path, help="an empty folder outside the repo")
+    print(make_fake_archive(parser.parse_args().target_dir))

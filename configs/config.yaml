@@ -1,56 +1,45 @@
 project:
-  name: tb-xray-detection
-  github_url: ""
   seed: 42
 
 paths:
   archive_id: 1r-oNYTPiPCOUzSjChjCIYTdkjBTugqxR
-  drive_mount: /content/drive
-  drive_data_dir: /content/drive/MyDrive/tb_data
   archive_path: /content/drive/MyDrive/tb_data/TBX11K.zip
   extraction_dir: /content/tb_data
-  dataset_root: null
   outputs_dir: /content/drive/MyDrive/tb_data/project_outputs
   checkpoints_dir: /content/drive/MyDrive/tb_data/project_outputs/checkpoints
   metrics_dir: /content/drive/MyDrive/tb_data/project_outputs/metrics
   figures_dir: /content/drive/MyDrive/tb_data/project_outputs/figures
   gradcam_dir: /content/drive/MyDrive/tb_data/project_outputs/gradcam
   yolo_dir: /content/drive/MyDrive/tb_data/project_outputs/yolo
-  yolo_best_model_path: /content/drive/MyDrive/tb_data/project_outputs/yolo/tbx11k/weights/best.pt
 
 data:
+  # null: find the list automatically. Otherwise a path relative to the dataset root.
   train_list: null
   val_list: null
+  known_unannotated_filename: tb1199.png
   annotation_category_ids:
     active: 1
     latent: 2
-    excluded_test_only: 3
   expected:
-    archive_images:
-      health: 5000
-      sick: 5000
-      tb: 1200
-    public_train:
-      health: 3000
-      sick: 3000
-      tb: 600
-    public_val:
-      health: 800
-      sick: 800
-      tb: 200
-    public_total:
+    folder_images:
       health: 3800
       sick: 3800
       tb: 800
-    public_tb_types:
+    train:
+      health: 3000
+      sick: 3000
+      tb: 600
+    val:
+      health: 800
+      sick: 800
+      tb: 200
+    tb_types:
       train_active_only: 473
       train_latent_only: 104
       train_active_and_latent: 23
       val_active_only: 157
       val_latent_only: 36
       val_active_and_latent: 7
-    public_images_with_both_tb_types: 30
-    known_unannotated_filename: tb1199.png
 
 splits:
   tuning_fraction: 0.15
@@ -73,25 +62,20 @@ training:
   balance_methods:
     - weighted_loss
     - weighted_sampler
-  device: auto
-  max_train_samples: null
-  resume: true
 
 evaluation:
   target_sensitivity: 0.90
+  target_specificity: 0.70
   bootstrap_samples: 1000
   confidence_level: 0.95
   missed_case_gallery_limit: 24
 
 gradcam:
-  max_images: 100
+  gallery_examples: 6
 
 yolo:
-  enabled: false
+  weights: yolov8n.pt
   epochs: 25
   image_size: 512
-  batch_size: 8
+  batch_size: 16
   confidence_threshold: 0.25
-
-app:
-  checkpoint_path: /content/drive/MyDrive/tb_data/project_outputs/checkpoints/best_model.pt
