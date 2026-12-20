@@ -1,0 +1,73 @@
+# Report outline
+
+## Introduction
+
+- Tuberculosis is an infectious disease requiring timely triage.
+- WHO 2021 guidance includes chest radiography and computer-aided detection.
+- Kyrgyzstan context, without unsupported country-specific claims.
+- Triage aid, not diagnosis.
+- Research questions 1, 2 and optional 3.
+
+## Related work
+
+Select 3 to 5 papers after title, author, venue and DOI verification.
+
+Already verified sources:
+
+- Liu et al., 2020 CVPR, TBX11K dataset and preliminary framework.
+- Liu et al., 2023 TPAMI, SymFormer extension.
+- Lakhani and Sundaram, 2017 Radiology, deep learning TB classification.
+- WHO, 2021 screening guidelines.
+
+Do not repeat paper values as project results.
+
+## Data
+
+- TBX11K official README and license.
+- 11,200 archive images in the complete dataset.
+- Public train 6,600 and public val 1,800.
+- Binary labels.
+- Exclusion of active-and-latent cases.
+- tb1199.png missing annotation.
+- No closed test labels are used.
+
+## Methods
+
+- Fixed 42 seed.
+- Stratified 15 percent tuning split from official train.
+- ResNet-18 and EfficientNet-B0.
+- Weighted cross-entropy and weighted sampler.
+- Rotation, brightness and contrast.
+- ROC-AUC checkpoint selection.
+- Tuning threshold for at least 90 percent sensitivity.
+- Bootstrap confidence interval.
+- Grad-CAM pointing game.
+- Optional YOLO.
+
+## Results
+
+Use tables and figures only after Colab results exist.
+
+- Tuning table for four model/balance combinations.
+- Final sensitivity and specificity table.
+- ROC plot with WHO point.
+- Confusion matrices.
+- Missed TB gallery.
+- Grad-CAM good and bad examples.
+- Pointing-game hit rate.
+- Optional YOLO mAP50.
+
+## Discussion and limitations
+
+- Generalization from public data is unknown.
+- No external or Kyrgyzstan validation.
+- 512-pixel input.
+- Single data source.
+- Radiologist boxes are used as localization references.
+- Healthy and sick-but-non-TB groups may not represent clinical deployment.
+- The model is binary and cannot classify other lung disease.
+- Threshold selection tradeoff.
+
+## Conclusion
+
+Answer only what the measured test results support.
