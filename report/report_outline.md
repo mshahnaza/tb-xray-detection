@@ -39,9 +39,9 @@ Do not repeat paper values as project results.
 - Stratified 15 percent tuning split from official train.
 - ResNet-18 and EfficientNet-B0.
 - Weighted cross-entropy and weighted sampler.
-- Rotation, brightness and contrast.
+- First model: rotation, brightness and contrast, threshold for 90 percent sensitivity on the tuning split.
+- Second model: added sources, stronger augmentation, threshold for 95 percent sensitivity in each tuning group.
 - ROC-AUC checkpoint selection.
-- Tuning threshold for at least 90 percent sensitivity.
 - Bootstrap confidence interval.
 - Grad-CAM pointing game, compared with the hit rate of a random point.
 - Optional YOLO, trained without horizontal flips.
@@ -56,7 +56,8 @@ Use tables and figures only after Colab results exist.
 - Confusion matrix.
 - Specificity separately for healthy and for sick non-TB images.
 - Missed TB gallery.
-- Test on 576 images from other sources, separately for each source.
+- First model on 576 images from other sources.
+- First and second model on the same external test images, Montgomery as the main test.
 - Shortcut tests from notebook 08.
 - Grad-CAM good and bad examples.
 - Pointing-game hit rate.
