@@ -1,6 +1,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.ipynb_checkpoints/
 .venv/
 venv/
 data/
@@ -15,8 +16,5 @@ weights/
 *.jpeg
 *.log
 .test-data/
-results/figures/*
-results/metrics/*
-!results/figures/.gitkeep
-!results/metrics/.gitkeep
-!results/.gitkeep
+!results/figures/roc_curve.png
+!results/figures/confusion_matrix.png
