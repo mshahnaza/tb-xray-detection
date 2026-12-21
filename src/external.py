@@ -7,6 +7,7 @@ from scipy.stats import binomtest
 from sklearn.metrics import roc_curve
 
 from src.dataset import source_and_label, split_external
+from src.duplicates import drop_duplicates
 from src.evaluate import classification_metrics, selected_model_hash, tuning_threshold
 from src.train import (
     choose_device,
@@ -84,7 +85,7 @@ def evaluate_external(dataset_root: Path, config: dict[str, Any]) -> dict[str, A
         metrics_dir / f"external_predictions_{selected_model_hash(config)[:8]}.csv"
     )
     threshold = tuning_threshold(config)
-    records = split_external(dataset_root, config)[2]
+    records = drop_duplicates(split_external(dataset_root, config)[2], config)
     if predictions_path.is_file():
         print("Using the saved external predictions.")
     else:

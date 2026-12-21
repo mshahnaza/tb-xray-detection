@@ -9,6 +9,7 @@ from PIL import Image
 from sklearn.metrics import confusion_matrix, roc_auc_score, roc_curve
 
 from src.dataset import ImageRecord, source_and_label
+from src.duplicates import drop_duplicates
 from src.train import (
     choose_device,
     load_predictions,
@@ -208,6 +209,7 @@ def evaluate_final_test(
     figures_dir = Path(config["paths"]["figures_dir"])
     lock_path = metrics_dir / "final_test_lock.json"
     predictions_path = metrics_dir / "final_test_predictions.csv"
+    test_records = drop_duplicates(test_records, config)
     threshold = tuning_threshold(config)
     lock = {
         "model_sha256": selected_model_hash(config),

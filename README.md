@@ -60,6 +60,7 @@ Montgomery was seen twice before this version, so it is a slightly weaker test t
 - The official val split is the final test set. Each model is evaluated on it once, after its settings are fixed.
 - Excluded: `tb1199.png` (no annotation) and the 30 images that contain both active and latent TB. Images with only one TB type are kept.
 - No horizontal flips, because the chest is not symmetric.
+- Some images appear in both the official train and val splits under different names. Notebook 07 finds them, and they are left out of the tests of the third model. The first and second model were tested with them included.
 
 ## Running in Google Colab
 

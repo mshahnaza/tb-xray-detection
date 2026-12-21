@@ -1,12 +1,13 @@
 import hashlib
 from pathlib import Path
+from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from PIL import Image
 
-from src.dataset import ImageRecord
+from src.dataset import ImageRecord, source_and_label
 
 
 def _describe(record: ImageRecord) -> tuple[str, np.ndarray]:
@@ -39,6 +40,39 @@ def find_duplicates(
             }
         )
     return pd.DataFrame(rows).sort_values("similarity", ascending=False)
+
+
+def duplicates_path(config: dict[str, Any]) -> Path:
+    return Path(config["paths"]["metrics_dir"]) / "duplicates.csv"
+
+
+def drop_duplicates(
+    records: list[ImageRecord], config: dict[str, Any]
+) -> list[ImageRecord]:
+    path = duplicates_path(config)
+    if not path.is_file():
+        raise RuntimeError("Run notebook 07 first: it looks for duplicates.")
+    table = pd.read_csv(path)
+    identical = set(table.loc[table["identical"], "test_image"])
+    kept = [record for record in records if record.image_path not in identical]
+    print(f"Left out {len(records) - len(kept)} test images that are also training or tuning images.")
+    return kept
+
+
+def describe_duplicates(table: pd.DataFrame) -> pd.DataFrame:
+    identical = table[table["identical"]]
+    return pd.DataFrame(
+        {
+            "test_image": [
+                f"{source_and_label(path)[0]}/{Path(path).parent.name}"
+                for path in identical["test_image"]
+            ],
+            "seen_image": [
+                f"{source_and_label(path)[0]}/{Path(path).parent.name}"
+                for path in identical["closest_seen_image"]
+            ],
+        }
+    ).value_counts()
 
 
 def show_closest_pairs(table: pd.DataFrame, count: int) -> None:

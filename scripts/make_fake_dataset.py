@@ -103,6 +103,10 @@ def make_fake_archive(target_dir: Path) -> Path:
             encoding="utf-8",
         )
 
+    # TBX11K has a few identical images in train and val under different names.
+    (root / "imgs" / "sick" / "sval0000.png").write_bytes(
+        (root / "imgs" / "sick" / "strain0000.png").read_bytes()
+    )
     _write_image(root / "imgs" / "extra" / "da+db" / "train" / "n9.png", rng, None)
     for index in range(8):
         label = index % 2

@@ -59,7 +59,7 @@ Use tables and figures only after Colab results exist.
 - Specificity separately for healthy and for sick non-TB images.
 - Missed TB gallery.
 - First model on 576 images from other sources.
-- Duplicate search between training and test images.
+- Duplicate search between training and test images: identical images found in TBX11K train and val, left out of the third model's tests.
 - First and second model on the same external test images, Montgomery as the main test.
 - Shortcut tests from notebook 08.
 - Grad-CAM good and bad examples.

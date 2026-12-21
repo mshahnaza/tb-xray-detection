@@ -173,8 +173,11 @@ def test_duplicates_are_found_under_another_name(config: dict, tmp_path: Path) -
     copy = tmp_path / "renamed.png"
     copy.write_bytes(Path(train[3].image_path).read_bytes())
     table = find_duplicates(train, [*test, replace(train[3], image_path=str(copy))])
-    assert table["identical"].sum() == 1
-    assert table.iloc[0]["closest_seen_image"] == train[3].image_path
+    found = dict(zip(table["test_image"], table["closest_seen_image"]))
+    assert table["identical"].sum() == 2
+    assert found[str(copy)] == train[3].image_path
+    duplicate = next(path for path in found if path.endswith("sval0000.png"))
+    assert found[duplicate].endswith("strain0000.png")
 
 
 def test_notebooks_in_order(config: dict) -> None:
@@ -188,8 +191,25 @@ def test_notebooks_in_order(config: dict) -> None:
         assert candidate["tuning_auc"] == pytest.approx(run["tuning_auc"])
     assert "1 epochs already done" in run_notebook("02_classification.ipynb")
 
+    first_model_dir = Path(config["paths"]["first_model_metrics_dir"])
+    first_model_dir.mkdir()
+    (first_model_dir / "final_test_metrics.json").write_text('{"threshold": 0.5}')
+    save_predictions(
+        external_records(prepare_dataset(config)),
+        [0.4, 0.6, 0.5, 0.3, 0.7] * 5,
+        first_model_dir / "external_predictions.csv",
+    )
+    output = run_notebook("07_external_check.ipynb")
+    assert "Montgomery, 1: 4" in output
+    assert "Identical to a training or tuning image: 1" in output
+    external = read_metrics(config, "external_metrics.json")
+    assert sum(external["Montgomery"]["first"]["confusion"].values()) == 8
+    assert sum(external["Shenzhen"]["new"]["confusion"].values()) == 4
+    assert "Using the saved external predictions" in run_notebook("07_external_check.ipynb")
+
     run_notebook("03_evaluation.ipynb")
     first = read_metrics(config, "final_test_metrics.json")
+    assert sum(first["confusion"].values()) == 18
     assert "Using the saved final test predictions" in run_notebook("03_evaluation.ipynb")
     assert read_metrics(config, "final_test_metrics.json") == first
     with pytest.raises(RuntimeError, match="already started"):
@@ -207,20 +227,6 @@ def test_notebooks_in_order(config: dict) -> None:
     (Path(config["paths"]["metrics_dir"]) / "yolo_metrics.json").unlink()
     run_notebook("05_detection_yolo.ipynb")
     assert 0.0 <= read_metrics(config, "yolo_metrics.json")["final_test_map50"] <= 1.0
-
-    first_model_dir = Path(config["paths"]["first_model_metrics_dir"])
-    first_model_dir.mkdir()
-    (first_model_dir / "final_test_metrics.json").write_text('{"threshold": 0.5}')
-    save_predictions(
-        external_records(prepare_dataset(config)),
-        [0.4, 0.6, 0.5, 0.3, 0.7] * 5,
-        first_model_dir / "external_predictions.csv",
-    )
-    assert "Montgomery, 1: 4" in run_notebook("07_external_check.ipynb")
-    external = read_metrics(config, "external_metrics.json")
-    assert sum(external["Montgomery"]["first"]["confusion"].values()) == 8
-    assert sum(external["Shenzhen"]["new"]["confusion"].values()) == 4
-    assert "Using the saved external predictions" in run_notebook("07_external_check.ipynb")
 
     run_notebook("08_shortcut_check.ipynb")
     assert set(read_metrics(config, "shortcut_views.json")) == {"full", "frame_only", "tiny"}
