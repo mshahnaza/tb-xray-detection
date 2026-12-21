@@ -239,3 +239,5 @@ def test_notebooks_in_order(config: dict) -> None:
     assert boxed.size == (300, 200)
     app.demo.launch(prevent_thread_lock=True, share=False)
     app.demo.close()
+    example = external_records(prepare_dataset(config))[0].image_path
+    assert app.build_demo([example]).examples == [[example]]

@@ -61,17 +61,22 @@ def analyze_xray(
     return text + DISCLAIMER, overlay_heatmap(image, heatmap), boxed
 
 
-demo = gr.Interface(
-    fn=analyze_xray,
-    inputs=gr.Image(type="pil", image_mode="RGB", label="Chest X-ray"),
-    outputs=[
-        gr.Textbox(label="Result", lines=3),
-        gr.Image(label="Grad-CAM heatmap"),
-        gr.Image(label="Lesion boxes"),
-    ],
-    title="TB triage on chest X-rays (student project)",
-    description=DISCLAIMER,
-)
+def build_demo(examples: list[str] | None = None) -> gr.Interface:
+    return gr.Interface(
+        fn=analyze_xray,
+        inputs=gr.Image(type="pil", image_mode="RGB", label="Chest X-ray"),
+        outputs=[
+            gr.Textbox(label="Result", lines=3),
+            gr.Image(label="Grad-CAM heatmap"),
+            gr.Image(label="Lesion boxes"),
+        ],
+        examples=[[path] for path in examples] if examples else None,
+        title="TB triage on chest X-rays (student project)",
+        description=DISCLAIMER,
+    )
+
+
+demo = build_demo()
 
 if __name__ == "__main__":
     demo.launch()
