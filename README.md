@@ -62,6 +62,10 @@ The average of EfficientNet-B0 and the chest X-ray ResNet-50 was selected (tunin
 
 The ROC-AUC is a little higher than for the second model on every source, but the intervals overlap, so the two models cannot be told apart on these images. On Montgomery the third model finds fewer TB cases at its threshold (19 against 23 of 31) and raises fewer false alarms (2 against 6 of 42). The TBX11K test was used before, so its numbers are the least reliable of these. The Grad-CAM peak falls inside a radiologist box in 85.5% of the TB images, against 9.6% for a random point and 19.7% for the first model.
 
+Notebook 08 with the third model, on 84 TB images of the tuning split: covering the lesion lowers the median TB score from 4.66 to 1.12, while covering another area of the same size lowers it only to 4.31. For the first model both changes were about the same. With the lesion covered, 85.7% of these images are still called TB at a score of 0.5, so the lesion is not the only thing the model uses.
+
+The same notebook shows how strong the hints in TBX11K are. A small ResNet-18 trained only on the outer frame of the image, with the lungs blacked out, separates TB on the tuning split with an ROC-AUC of 0.983. Trained on 16x16 pixel copies, where lesions cannot be seen, it reaches 0.978. High scores inside TBX11K therefore say little about whether a model has learned the disease.
+
 Montgomery was seen twice before this version, so it is a slightly weaker test than it was for the second model.
 
 ## Data rules
