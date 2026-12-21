@@ -49,7 +49,18 @@ Sensitivity and specificity are those of the second model. The ranges are 95% in
 
 ## Third version
 
-A ResNet-50 that was already trained on chest X-rays (TorchXRayVision weights) is trained next to the two earlier models. Averages of the models are also compared. The best choice on the tuning images is kept, and it may still be the second model. There are no results yet.
+A ResNet-50 that was already trained on chest X-rays (TorchXRayVision weights) is trained next to the two earlier models. Averages of the models are also compared. The best choice on the tuning images is kept, and it may still be the second model.
+
+The average of EfficientNet-B0 and the chest X-ray ResNet-50 was selected (tuning ROC-AUC 0.985), with a threshold of 0.515. The executed notebooks, metrics and plots are in `results/third_model`.
+
+| Test images | ROC-AUC | Sensitivity | Specificity | WHO minimum |
+| --- | --- | --- | --- | --- |
+| Montgomery, 73 images | 0.909 (0.83 to 0.97) | 61.3% (19 of 31) | 95.2% (40 of 42) | no |
+| Shenzhen, 163 images | 0.967 (0.93 to 0.99) | 94.9% | 83.5% | yes |
+| DA and DB, 86 images | 0.918 (0.84 to 0.98) | 87.5% | 91.3% | no |
+| TBX11K final test, 1755 images | 0.995 (0.992 to 0.998) | 93.3% (180 of 193) | 98.7% | yes |
+
+The ROC-AUC is a little higher than for the second model on every source, but the intervals overlap, so the two models cannot be told apart on these images. On Montgomery the third model finds fewer TB cases at its threshold (19 against 23 of 31) and raises fewer false alarms (2 against 6 of 42). The TBX11K test was used before, so its numbers are the least reliable of these. The Grad-CAM peak falls inside a radiologist box in 85.5% of the TB images, against 9.6% for a random point and 19.7% for the first model.
 
 Montgomery was seen twice before this version, so it is a slightly weaker test than it was for the second model.
 
@@ -60,7 +71,7 @@ Montgomery was seen twice before this version, so it is a slightly weaker test t
 - The official val split is the final test set. Each model is evaluated on it once, after its settings are fixed.
 - Excluded: `tb1199.png` (no annotation) and the 30 images that contain both active and latent TB. Images with only one TB type are kept.
 - No horizontal flips, because the chest is not symmetric.
-- Some images appear in both the official train and val splits under different names. Notebook 07 finds them, and they are left out of the tests of the third model. The first and second model were tested with them included.
+- Some images appear in both the official train and val splits under different names: 38 identical files in the TBX11K sick group and 2 in DA and DB. Notebook 07 finds them, and they are left out of the tests of the third model. The first and second model were tested with them included. A few more pairs in the sick group look the same but are not identical files, and they were not removed.
 
 ## Running in Google Colab
 
